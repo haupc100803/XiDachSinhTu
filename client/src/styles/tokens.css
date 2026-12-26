@@ -1,0 +1,81 @@
+:root {
+  /* Palette: Vietnamese night quán nhậu (Hội An lanterns + emerald felt + teak wood) */
+  --bg-night: #08121d;
+  --bg-night-mid: #102033;
+  --bg-panel: rgba(13, 25, 39, 0.92);
+  --bg-panel-solid: #102033;
+  --bg-panel-soft: rgba(255, 248, 235, 0.08);
+  --border-soft: rgba(253, 224, 130, 0.24);
+  --border-strong: rgba(251, 191, 36, 0.72);
+
+  --accent-amber: #f59e0b;
+  --accent-amber-bright: #fbbf24;
+  --accent-gold-soft: #fde68a;
+  --accent-coral: #f97316;
+  --accent-danger: #ef4444;
+  --accent-danger-dark: #991b1b;
+  --accent-safe: #22c55e;
+  --accent-safe-dark: #14532d;
+  --accent-info: #38bdf8;
+  --accent-plum: #a855f7;
+
+  --felt-center: #1f7a4d;
+  --felt-mid: #14532d;
+  --felt-edge: #0a2d18;
+  --wood-rim: #7c3f1d;
+  --wood-rim-dark: #3a1a08;
+  --wood-highlight: #b46534;
+
+  --card-ivory: #fffdf6;
+  --card-ink: #172033;
+  --card-red: #dc2626;
+  --card-back-bg: #921b2c;
+  --card-back-gold: #fbbf24;
+
+  --text-main: #fff9ee;
+  --text-muted: #d1dae6;
+  --text-dark: #1f1409;
+
+  /* Spacing scale */
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+
+  /* Safe zone insets */
+  --safe-top: max(12px, env(safe-area-inset-top));
+  --safe-right: max(12px, env(safe-area-inset-right));
+  --safe-bottom: max(12px, env(safe-area-inset-bottom));
+  --safe-left: max(12px, env(safe-area-inset-left));
+
+  /* Typography scale (strictly >= 14px everywhere for readability) */
+  --font-display: 'Baloo 2', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+
+  /* Layer scale (strictly < 1000) */
+  --z-bg: 1;
+  --z-table: 10;
+  --z-seats: 20;
+  --z-hud: 100;
+  --z-drawer: 200;
+  --z-modal: 300;
+  --z-toast: 400;
+
+  /* Radius */
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-normal: 260ms;
+}

@@ -1,0 +1,194 @@
+/* Animations & motion tokens for Xi Dach Sinh Tu */
+
+@keyframes lanternSway {
+  0%,
+  100% {
+    transform: rotate(-3.5deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes cardDealIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.84) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes peekPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(251, 191, 36, 0.65),
+      0 10px 20px rgba(0, 0, 0, 0.42);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px rgba(251, 191, 36, 0),
+      0 12px 24px rgba(251, 191, 36, 0.35);
+  }
+}
+
+@keyframes turnHalo {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(56, 189, 248, 0.45),
+      0 12px 28px rgba(0, 0, 0, 0.5);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px rgba(56, 189, 248, 0.2),
+      0 14px 32px rgba(56, 189, 248, 0.3);
+  }
+}
+
+@keyframes turnBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.86);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.03);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -58%) scale(0.95);
+  }
+}
+
+@keyframes emotePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.9);
+  }
+}
+
+@keyframes cylinderSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(540deg);
+  }
+}
+
+@keyframes stageShake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  15% {
+    transform: translate(-8px, 4px);
+  }
+  30% {
+    transform: translate(8px, -4px);
+  }
+  45% {
+    transform: translate(-6px, -3px);
+  }
+  60% {
+    transform: translate(6px, 3px);
+  }
+  75% {
+    transform: translate(-3px, 2px);
+  }
+}
+
+@keyframes boomBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-18deg);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.12) rotate(6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.anim-deal {
+  animation: cardDealIn 340ms var(--ease-out) both;
+}
+
+.anim-peek-pulse {
+  animation: peekPulse 1.6s ease-in-out infinite;
+}
+
+.anim-turn-halo {
+  animation: turnHalo 1.6s ease-in-out infinite;
+}
+
+.anim-turn-banner {
+  animation: turnBannerIn 1900ms var(--ease-out) both;
+}
+
+.anim-emote {
+  animation: emotePop 2.8s var(--ease-out) both;
+}
+
+.anim-cylinder-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cylinderSpin 520ms cubic-bezier(0.22, 0.9, 0.3, 1) forwards;
+}
+
+.anim-stage-shake {
+  animation: stageShake 420ms ease-in-out;
+}
+
+.anim-boom-burst {
+  animation: boomBurst 360ms var(--ease-out) both;
+}
+
+.anim-float {
+  animation: floatSlow 3.4s ease-in-out infinite;
+}
+
+[data-reduce-motion='true'] *,
+[data-reduce-motion='true'] *::before,
+[data-reduce-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
