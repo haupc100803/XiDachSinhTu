@@ -167,6 +167,7 @@ describe('realtime Socket.IO integration', () => {
   it('auto-resolves turn timeouts and broadcasts emotes & quick chat', async () => {
     server = createGameServer({
       turnTimeoutMs: 250,
+      penaltyRevealDelayMs: 60,
       penaltyTimeoutMs: 250,
       reconnectTimeoutMs: 500,
       roundEndDelayMs: 250,

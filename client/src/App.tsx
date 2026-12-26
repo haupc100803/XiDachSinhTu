@@ -32,8 +32,9 @@ import { MatchEndOverlay } from './components/MatchEndOverlay';
 import { TurnTimer } from './components/TurnTimer';
 import { TurnBanner } from './components/TurnBanner';
 import { RouletteStage, type ShotStageStatus } from './components/RouletteStage';
+import { RoundResultOverlay } from './components/RoundResultOverlay';
 import { ReconnectBanner } from './components/ReconnectBanner';
-import { formatPhase, groupOpponentsForTable } from './utils/format';
+import { formatEvaluation, formatPhase, groupOpponentsForTable } from './utils/format';
 
 interface ToastItem {
   readonly id: number;
@@ -94,6 +95,10 @@ export function App() {
   // Cinematic Russian roulette shot sequence overlay
   const [shotOverlay, setShotOverlay] = useState<ShotOverlayState | null>(null);
 
+  // Round result showdown review before entering gun stage
+  const [dismissedShowdownRound, setDismissedShowdownRound] = useState<number | null>(null);
+  const [revealTick, setRevealTick] = useState(() => Date.now());
+
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
@@ -120,6 +125,18 @@ export function App() {
       window.removeEventListener('keydown', unlock);
     };
   }, []);
+
+  // Auto-advance from RoundResultOverlay -> RouletteStage once server reveal window passes
+  useEffect(() => {
+    const revealUntil = room?.penaltyRevealUntil ?? null;
+    if (revealUntil === null || room?.game?.phase !== 'PENALTY') {
+      return;
+    }
+    const tick = () => setRevealTick(Date.now() + serverOffsetMs);
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [room?.penaltyRevealUntil, room?.game?.phase, serverOffsetMs]);
 
   // Clear shot overlay timers on unmount
   useEffect(() => {
@@ -223,6 +240,7 @@ export function App() {
       prevRoundRef.current = game.roundNumber;
       prevCardCountRef.current = selfCount;
       setRevealedIndices(new Set());
+      setDismissedShowdownRound(null);
       if (selfCount > 0) {
         sound.playCardDeal();
       }
@@ -474,6 +492,7 @@ export function App() {
     setChatMessages([]);
     setHistoryOpen(false);
     setShotOverlay(null);
+    setDismissedShowdownRound(null);
     setRevealedIndices(new Set());
     setDisconnectDeadlineAt(null);
     setError(null);
@@ -630,11 +649,42 @@ export function App() {
     );
   };
 
+  // Decide whether to show the RoundResult showdown before opening RouletteStage
+  const showRoundResult =
+    game.phase === 'PENALTY' &&
+    game.roundPenalties.length === 0 &&
+    !shotOverlay &&
+    room.penaltyRevealUntil !== null &&
+    revealTick < room.penaltyRevealUntil &&
+    dismissedShowdownRound !== game.roundNumber;
+
   // Decide which player to spotlight in RouletteStage
   const penaltyTarget =
-    game.phase === 'PENALTY' && game.currentTurnPlayerId
+    game.phase === 'PENALTY' && !showRoundResult && game.currentTurnPlayerId
       ? game.players.find((p) => p.id === game.currentTurnPlayerId) ?? null
       : null;
+
+  const getPenaltyReason = (target: SanitizedPlayerState | null): string | null => {
+    if (!target) return null;
+    if (target.id === game.dealerId) {
+      let wins = 0;
+      let losses = 0;
+      for (const r of game.pairResults) {
+        if (r.settledBy === 'DISCONNECT_FORFEIT') continue;
+        if (r.outcome === 'DEALER_WIN') wins += 1;
+        else if (r.outcome === 'PLAYER_WIN') losses += 1;
+      }
+      return `Nhà cái thua đa số cặp (Thắng ${wins} • Thua ${losses})`;
+    }
+    const pair = game.pairResults.find((r) => r.playerId === target.id);
+    if (!pair) return null;
+    const dealerEvalText = pair.dealerEval ? formatEvaluation(pair.dealerEval) : 'Nhà cái';
+    return `Thua Nhà cái: ${formatEvaluation(pair.playerEval)} vs ${dealerEvalText}`;
+  };
+
+  const activePenaltyReason = getPenaltyReason(
+    shotOverlay?.targetPlayer ?? penaltyTarget
+  );
 
   return (
     <>
@@ -646,7 +696,7 @@ export function App() {
         onRetry={attemptReconnect}
       />
 
-      {turnBanner && !shotOverlay && (
+      {turnBanner && !shotOverlay && !showRoundResult && (
         <TurnBanner phase={turnBanner.phase} visibleKey={turnBanner.key} />
       )}
 
@@ -733,6 +783,13 @@ export function App() {
                 Lượt: <strong style={{ color: '#fef08a' }}>{activeTurnName}</strong>
               </div>
             )}
+            {game.phase === 'ROUND_END' && (
+              <div style={{ fontSize: '14px', color: '#86efac', fontWeight: 700 }}>
+                {game.roundPenalties.length === 0
+                  ? 'Không ai phải bóp cò ván này!'
+                  : `Đã xong ${game.roundPenalties.length} phát cò quay`}
+              </div>
+            )}
             {room.turnDeadlineAt !== null &&
               (game.phase === 'PLAYER_TURN' ||
                 game.phase === 'DEALER_TURN' ||
@@ -778,6 +835,17 @@ export function App() {
         onClose={() => setHistoryOpen(false)}
       />
 
+      {/* Round results showdown shown before opening the gun-shooting stage */}
+      {showRoundResult && room.penaltyRevealUntil !== null && (
+        <RoundResultOverlay
+          game={game}
+          selfId={selfPlayer.id}
+          revealUntil={room.penaltyRevealUntil}
+          serverOffsetMs={serverOffsetMs}
+          onContinue={() => setDismissedShowdownRound(game.roundNumber)}
+        />
+      )}
+
       {/* Cinematic Gun / Russian Roulette stage (holds result briefly before closing) */}
       {shotOverlay ? (
         <RouletteStage
@@ -789,6 +857,7 @@ export function App() {
           totalMs={PENALTY_TIMEOUT_MS}
           serverOffsetMs={serverOffsetMs}
           busy={busy}
+          reasonText={activePenaltyReason}
           onPullTrigger={() => {}}
         />
       ) : (
@@ -802,6 +871,7 @@ export function App() {
             totalMs={PENALTY_TIMEOUT_MS}
             serverOffsetMs={serverOffsetMs}
             busy={busy}
+            reasonText={activePenaltyReason}
             onPullTrigger={() =>
               void withBusy((s) => socketApi.sendAction(s, { type: 'PULL_TRIGGER' }))
             }

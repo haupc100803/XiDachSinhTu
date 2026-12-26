@@ -9,6 +9,7 @@ export const BLACKJACK_LIMIT = 21;
 export const REVOLVER_CHAMBERS = 6;
 
 export const TURN_TIMEOUT_MS = 30_000;
+export const PENALTY_REVEAL_DELAY_MS = 5_000;
 export const PENALTY_TIMEOUT_MS = 15_000;
 export const RECONNECT_TIMEOUT_MS = 60_000;
 export const ROUND_END_DELAY_MS = 5_000;

@@ -13,6 +13,7 @@ interface RouletteStageProps {
   readonly totalMs: number;
   readonly serverOffsetMs: number;
   readonly busy: boolean;
+  readonly reasonText?: string | null;
   readonly onPullTrigger: () => void;
 }
 
@@ -25,6 +26,7 @@ export function RouletteStage({
   totalMs,
   serverOffsetMs,
   busy,
+  reasonText = null,
   onPullTrigger
 }: RouletteStageProps) {
   const firedChambers = result ? result.chambersFired : targetPlayer.revolver.chambersFired;
@@ -82,6 +84,7 @@ export function RouletteStage({
                 <span> • Tỉ lệ nổ: <strong>{oddsPercent}%</strong></span>
               )}
             </div>
+            {reasonText && <div className="roulette-reason">{reasonText}</div>}
           </div>
         </div>
 

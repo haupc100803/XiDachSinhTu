@@ -139,6 +139,11 @@ describe('RoomManager', () => {
     rm.startMatch('s1', { initialDealerSeatIndex: 0, deck });
     rm.applyPlayerAction('s2', { type: 'STAND' });
     rm.applyPlayerAction('s1', { type: 'CHECK_ALL' });
+    const penaltyState = rm.getRoomStateForPlayer(host.roomCode, host.playerId);
+    expect(penaltyState.game?.phase).toBe('PENALTY');
+    expect(penaltyState.penaltyRevealUntil).not.toBeNull();
+    expect(penaltyState.turnDeadlineAt!).toBeGreaterThanOrEqual(penaltyState.penaltyRevealUntil!);
+
     rm.applyPlayerAction('s2', { type: 'PULL_TRIGGER' });
 
     const endState = rm.getRoomStateForPlayer(host.roomCode, host.playerId);
