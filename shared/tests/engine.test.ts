@@ -176,7 +176,7 @@ describe('engine - player turn rules', () => {
     expect(state.currentTurnPlayerId).toBe('p0');
   });
 
-  it('auto-stops player on BUST, 21, and 5 cards while keeping cards hidden', () => {
+  it('locks further HIT on BUST, 21, and 5 cards and waits for explicit STAND', () => {
     const lobby = createInitialGameState(makePlayers(4), () => 0.99);
     const deck = deal4(
       [c('10', 'spades'), c('7', 'spades')], // dealer p0
@@ -188,10 +188,16 @@ describe('engine - player turn rules', () => {
 
     let state = startMatch(lobby, () => 0.99, { initialDealerSeatIndex: 0, deck });
     state = applyAction(state, 'p1', { type: 'HIT' }); // BUST
-    expect(state.currentTurnPlayerId).toBe('p2');
+    expect(state.currentTurnPlayerId).toBe('p1');
     expect(state.players.find((p) => p.id === 'p1')?.cardsRevealed).toBe(false);
+    expect(() => applyAction(state, 'p1', { type: 'HIT' })).toThrow(GameRuleError);
+    state = applyAction(state, 'p1', { type: 'STAND' });
+    expect(state.currentTurnPlayerId).toBe('p2');
 
     state = applyAction(state, 'p2', { type: 'HIT' }); // 21
+    expect(state.currentTurnPlayerId).toBe('p2');
+    expect(() => applyAction(state, 'p2', { type: 'HIT' })).toThrow(GameRuleError);
+    state = applyAction(state, 'p2', { type: 'STAND' });
     expect(state.currentTurnPlayerId).toBe('p3');
     expect(state.players.find((p) => p.id === 'p2')?.cardsRevealed).toBe(false);
 
@@ -199,6 +205,9 @@ describe('engine - player turn rules', () => {
     state = applyAction(state, 'p3', { type: 'HIT' });
     expect(state.currentTurnPlayerId).toBe('p3');
     state = applyAction(state, 'p3', { type: 'HIT' }); // 5th card
+    expect(state.currentTurnPlayerId).toBe('p3');
+    expect(() => applyAction(state, 'p3', { type: 'HIT' })).toThrow(GameRuleError);
+    state = applyAction(state, 'p3', { type: 'STAND' });
     expect(state.phase).toBe('DEALER_TURN');
     expect(state.players.find((p) => p.id === 'p3')?.cardsRevealed).toBe(false);
   });
@@ -246,7 +255,7 @@ describe('engine - dealer turn rules', () => {
     expect(state.penaltyQueue).toEqual(['p1', 'p2']);
   });
 
-  it('auto-settles remaining players when dealer busts or hits 5 cards', () => {
+  it('locks further HIT when dealer busts and waits for explicit CHECK_ALL', () => {
     const lobby = createInitialGameState(makePlayers(3), () => 0.99);
     const deck = deal3(
       [c('10', 'spades'), c('4', 'spades')], // dealer p0: 14 -> hits 10 = 24 BUST
@@ -260,9 +269,13 @@ describe('engine - dealer turn rules', () => {
     state = applyAction(state, 'p2', { type: 'STAND' });
     state = applyAction(state, 'p0', { type: 'HIT' });
 
+    expect(state.phase).toBe('DEALER_TURN');
+    expect(() => applyAction(state, 'p0', { type: 'HIT' })).toThrow(GameRuleError);
+
+    state = applyAction(state, 'p0', { type: 'CHECK_ALL' });
     expect(state.phase).toBe('PENALTY');
     expect(state.pairResults.every((r) => r.outcome === 'PLAYER_WIN')).toBe(true);
-    expect(state.pairResults.every((r) => r.settledBy === 'DEALER_AUTO')).toBe(true);
+    expect(state.pairResults.every((r) => r.settledBy === 'DEALER_CHECK')).toBe(true);
     expect(state.penaltyQueue).toEqual(['p0']);
   });
 

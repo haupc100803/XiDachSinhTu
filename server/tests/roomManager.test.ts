@@ -141,7 +141,9 @@ describe('RoomManager', () => {
     rm.applyPlayerAction('s1', { type: 'CHECK_ALL' });
     const penaltyState = rm.getRoomStateForPlayer(host.roomCode, host.playerId);
     expect(penaltyState.game?.phase).toBe('PENALTY');
+    expect(penaltyState.tableRevealUntil).not.toBeNull();
     expect(penaltyState.penaltyRevealUntil).not.toBeNull();
+    expect(penaltyState.penaltyRevealUntil!).toBeGreaterThanOrEqual(penaltyState.tableRevealUntil!);
     expect(penaltyState.turnDeadlineAt!).toBeGreaterThanOrEqual(penaltyState.penaltyRevealUntil!);
 
     rm.applyPlayerAction('s2', { type: 'PULL_TRIGGER' });

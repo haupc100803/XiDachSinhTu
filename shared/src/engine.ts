@@ -8,12 +8,12 @@ import {
 import { createDeck, shuffleDeck } from './deck.js';
 import {
   canDealerCheck,
+  canDealerHit,
+  canPlayerHit,
   canPlayerStand,
   compareHands,
   evaluateHand,
-  isDealerHandAutoStop,
-  isNatural,
-  isPlayerHandAutoStop
+  isNatural
 } from './hand.js';
 import { createRevolver, pullTrigger } from './revolver.js';
 import type {
@@ -600,24 +600,23 @@ export function applyAction(
       if (player.hand.length >= MAX_HAND_SIZE) {
         throw new GameRuleError('MAX_HAND_REACHED', 'Đã đạt tối đa 5 lá bài.');
       }
-      if (isPlayerHandAutoStop(player.hand)) {
-        throw new GameRuleError('INVALID_ACTION', 'Bài đã dừng lượt, không thể rút thêm.');
+      if (!canPlayerHit(player.hand)) {
+        throw new GameRuleError('INVALID_ACTION', 'Bài đã quắc hoặc đủ điểm, không thể rút thêm.');
       }
       const draw = drawCard(state.deck);
       const newHand = [...player.hand, draw.card];
-      const autoStop = isPlayerHandAutoStop(newHand);
       const players = updatePlayer(state.players, playerId, (p) => ({
         ...p,
-        hand: newHand,
-        turnDone: autoStop
+        hand: newHand
       }));
-      const nextState: GameState = {
+      // Keep the turn on this player even if busted/21/5 cards so they can flip and react
+      // before explicitly passing to the next player via STAND.
+      return {
         ...state,
         deck: draw.remainingDeck,
         players,
         turnActionCount: state.turnActionCount + 1
       };
-      return autoStop ? advanceAfterPlayerTurn(nextState) : nextState;
     }
 
     if (action.type === 'STAND') {
@@ -650,22 +649,23 @@ export function applyAction(
       if (player.hand.length >= MAX_HAND_SIZE) {
         throw new GameRuleError('MAX_HAND_REACHED', 'Đã đạt tối đa 5 lá bài.');
       }
+      if (!canDealerHit(player.hand)) {
+        throw new GameRuleError('INVALID_ACTION', 'Bài nhà cái đã quắc, hãy xét bài để kết thúc ván.');
+      }
       const draw = drawCard(state.deck);
       const newHand = [...player.hand, draw.card];
       const players = updatePlayer(state.players, playerId, (p) => ({
         ...p,
         hand: newHand
       }));
-      const nextState: GameState = {
+      // Keep the turn on dealer even after bust/5 cards so they can flip their card
+      // and explicitly press CHECK_ALL / CHECK_PLAYER.
+      return {
         ...state,
         deck: draw.remainingDeck,
         players,
         turnActionCount: state.turnActionCount + 1
       };
-      if (isDealerHandAutoStop(newHand)) {
-        return settleAllRemaining(nextState, 'DEALER_AUTO');
-      }
-      return nextState;
     }
 
     if (action.type === 'CHECK_PLAYER') {
@@ -827,7 +827,7 @@ export function handleTurnTimeout(state: GameState): GameState {
     let next = state;
     while (next.phase === 'PLAYER_TURN' && next.currentTurnPlayerId === activeId) {
       const player = getPlayerById(next, activeId);
-      if (canPlayerStand(player.hand)) {
+      if (canPlayerStand(player.hand) || !canPlayerHit(player.hand)) {
         next = applyAction(next, activeId, { type: 'STAND' });
         break;
       }
@@ -841,7 +841,7 @@ export function handleTurnTimeout(state: GameState): GameState {
     let next = state;
     while (next.phase === 'DEALER_TURN' && next.currentTurnPlayerId === dealerId) {
       const dealer = getPlayerById(next, dealerId);
-      if (canDealerCheck(dealer.hand)) {
+      if (canDealerCheck(dealer.hand) || !canDealerHit(dealer.hand)) {
         next = applyAction(next, dealerId, { type: 'CHECK_ALL' });
         break;
       }

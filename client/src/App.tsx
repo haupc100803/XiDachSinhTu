@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   canDealerCheck,
   PENALTY_TIMEOUT_MS,
+  TABLE_REVEAL_DELAY_MS,
   TURN_TIMEOUT_MS,
   type Card,
   type ChatBroadcast,
@@ -34,7 +35,7 @@ import { TurnBanner } from './components/TurnBanner';
 import { RouletteStage, type ShotStageStatus } from './components/RouletteStage';
 import { RoundResultOverlay } from './components/RoundResultOverlay';
 import { ReconnectBanner } from './components/ReconnectBanner';
-import { formatEvaluation, formatPhase, groupOpponentsForTable } from './utils/format';
+import { formatEvaluation, formatOutcome, formatPhase, groupOpponentsForTable } from './utils/format';
 
 interface ToastItem {
   readonly id: number;
@@ -126,17 +127,19 @@ export function App() {
     };
   }, []);
 
-  // Auto-advance from RoundResultOverlay -> RouletteStage once server reveal window passes
+  // Auto-advance from table reveal (5s) -> RoundResultOverlay -> RouletteStage
   useEffect(() => {
-    const revealUntil = room?.penaltyRevealUntil ?? null;
-    if (revealUntil === null || room?.game?.phase !== 'PENALTY') {
+    const hasPendingReveal =
+      (room?.tableRevealUntil ?? null) !== null ||
+      (room?.penaltyRevealUntil ?? null) !== null;
+    if (!hasPendingReveal) {
       return;
     }
     const tick = () => setRevealTick(Date.now() + serverOffsetMs);
     tick();
     const id = window.setInterval(tick, 200);
     return () => window.clearInterval(id);
-  }, [room?.penaltyRevealUntil, room?.game?.phase, serverOffsetMs]);
+  }, [room?.tableRevealUntil, room?.penaltyRevealUntil, room?.game?.phase, serverOffsetMs]);
 
   // Clear shot overlay timers on unmount
   useEffect(() => {
@@ -204,7 +207,7 @@ export function App() {
     shotTimersRef.current.forEach((id) => window.clearTimeout(id));
     shotTimersRef.current = [];
 
-    sound.playRevolverSpin();
+    sound.playGachaWheelSpin(3400);
     setShotOverlay({ record, targetPlayer: found, status: 'spinning' });
 
     const revealTimer = window.setTimeout(() => {
@@ -214,11 +217,11 @@ export function App() {
         sound.playTriggerSafe();
       }
       setShotOverlay({ record, targetPlayer: found, status: 'result' });
-    }, 520);
+    }, 3500);
 
     const dismissTimer = window.setTimeout(() => {
       setShotOverlay(null);
-    }, 2800);
+    }, 6100);
 
     shotTimersRef.current = [revealTimer, dismissTimer];
   }, []);
@@ -274,6 +277,11 @@ export function App() {
       switch (event.type) {
         case 'ROUND_STARTED':
           return `Ván ${event.roundNumber} bắt đầu! Nhà cái: ${nameOf(event.dealerId)}`;
+        case 'PAIR_SETTLED': {
+          const outcome = formatOutcome(event.result.outcome);
+          sound.playCardFlip();
+          return `🔍 Xét bài ${nameOf(event.result.playerId)}: ${outcome.symbol} ${outcome.label}`;
+        }
         case 'TRIGGER_PULLED':
           triggerShotSequence(event.record);
           return event.record.fired
@@ -649,18 +657,27 @@ export function App() {
     );
   };
 
-  // Decide whether to show the RoundResult showdown before opening RouletteStage
-  const showRoundResult =
-    game.phase === 'PENALTY' &&
-    game.roundPenalties.length === 0 &&
+  // Stage 1 after dealer finishes checking all: 5s open table view so everyone sees all cards.
+  const inTableRevealWait =
     !shotOverlay &&
-    room.penaltyRevealUntil !== null &&
-    revealTick < room.penaltyRevealUntil &&
-    dismissedShowdownRound !== game.roundNumber;
+    room.tableRevealUntil !== null &&
+    revealTick < room.tableRevealUntil &&
+    (game.phase === 'PENALTY' || (game.phase === 'ROUND_END' && game.roundPenalties.length === 0));
 
-  // Decide which player to spotlight in RouletteStage
+  // Stage 2: Round results summary board before opening gacha wheel (or after all-safe round)
+  const showRoundResult =
+    !inTableRevealWait &&
+    !shotOverlay &&
+    game.roundPenalties.length === 0 &&
+    dismissedShowdownRound !== game.roundNumber &&
+    ((game.phase === 'PENALTY' &&
+      room.penaltyRevealUntil !== null &&
+      revealTick < room.penaltyRevealUntil) ||
+      game.phase === 'ROUND_END');
+
+  // Stage 3: Decide which player to spotlight in RouletteStage
   const penaltyTarget =
-    game.phase === 'PENALTY' && !showRoundResult && game.currentTurnPlayerId
+    game.phase === 'PENALTY' && !inTableRevealWait && !showRoundResult && game.currentTurnPlayerId
       ? game.players.find((p) => p.id === game.currentTurnPlayerId) ?? null
       : null;
 
@@ -696,7 +713,7 @@ export function App() {
         onRetry={attemptReconnect}
       />
 
-      {turnBanner && !shotOverlay && !showRoundResult && (
+      {turnBanner && !shotOverlay && !showRoundResult && !inTableRevealWait && (
         <TurnBanner phase={turnBanner.phase} visibleKey={turnBanner.key} />
       )}
 
@@ -783,24 +800,35 @@ export function App() {
                 Lượt: <strong style={{ color: '#fef08a' }}>{activeTurnName}</strong>
               </div>
             )}
-            {game.phase === 'ROUND_END' && (
-              <div style={{ fontSize: '14px', color: '#86efac', fontWeight: 700 }}>
-                {game.roundPenalties.length === 0
-                  ? 'Không ai phải bóp cò ván này!'
-                  : `Đã xong ${game.roundPenalties.length} phát cò quay`}
-              </div>
+            {inTableRevealWait && room.tableRevealUntil !== null ? (
+              <TurnTimer
+                deadlineAt={room.tableRevealUntil}
+                totalMs={TABLE_REVEAL_DELAY_MS}
+                serverOffsetMs={serverOffsetMs}
+                label="Mở bảng kết quả sau"
+              />
+            ) : (
+              <>
+                {game.phase === 'ROUND_END' && (
+                  <div style={{ fontSize: '14px', color: '#86efac', fontWeight: 700 }}>
+                    {game.roundPenalties.length === 0
+                      ? 'Không ai phải quay cò ván này!'
+                      : `Đã xong ${game.roundPenalties.length} lượt quay cò`}
+                  </div>
+                )}
+                {room.turnDeadlineAt !== null &&
+                  (game.phase === 'PLAYER_TURN' ||
+                    game.phase === 'DEALER_TURN' ||
+                    game.phase === 'PENALTY') && (
+                    <TurnTimer
+                      deadlineAt={room.turnDeadlineAt}
+                      totalMs={timerTotalMs}
+                      serverOffsetMs={serverOffsetMs}
+                      label={game.phase === 'PENALTY' ? 'Quay cò' : 'Đồng hồ'}
+                    />
+                  )}
+              </>
             )}
-            {room.turnDeadlineAt !== null &&
-              (game.phase === 'PLAYER_TURN' ||
-                game.phase === 'DEALER_TURN' ||
-                game.phase === 'PENALTY') && (
-                <TurnTimer
-                  deadlineAt={room.turnDeadlineAt}
-                  totalMs={timerTotalMs}
-                  serverOffsetMs={serverOffsetMs}
-                  label={game.phase === 'PENALTY' ? 'Bóp cò' : 'Đồng hồ'}
-                />
-              )}
           </div>
         </section>
 
@@ -835,14 +863,18 @@ export function App() {
         onClose={() => setHistoryOpen(false)}
       />
 
-      {/* Round results showdown shown before opening the gun-shooting stage */}
-      {showRoundResult && room.penaltyRevealUntil !== null && (
+      {/* Round results showdown shown 5s after dealer finishes checking all players */}
+      {showRoundResult && (
         <RoundResultOverlay
           game={game}
           selfId={selfPlayer.id}
-          revealUntil={room.penaltyRevealUntil}
+          revealUntil={
+            game.phase === 'PENALTY' ? room.penaltyRevealUntil : room.nextRoundAt
+          }
           serverOffsetMs={serverOffsetMs}
+          isHost={isHost}
           onContinue={() => setDismissedShowdownRound(game.roundNumber)}
+          onNextRound={() => void withBusy((s) => socketApi.nextRound(s))}
         />
       )}
 

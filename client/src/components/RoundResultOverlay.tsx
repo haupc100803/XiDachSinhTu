@@ -1,4 +1,8 @@
-import { PENALTY_REVEAL_DELAY_MS, type SanitizedGameState } from '@xidach/shared';
+import {
+  PENALTY_REVEAL_DELAY_MS,
+  ROUND_END_DELAY_MS,
+  type SanitizedGameState
+} from '@xidach/shared';
 import { ChibiAvatar } from './ChibiAvatar';
 import { PlayingCard } from './PlayingCard';
 import { TurnTimer } from './TurnTimer';
@@ -7,9 +11,11 @@ import { formatEvaluation, formatOutcome } from '../utils/format';
 interface RoundResultOverlayProps {
   readonly game: SanitizedGameState;
   readonly selfId: string;
-  readonly revealUntil: number;
+  readonly revealUntil: number | null;
   readonly serverOffsetMs: number;
+  readonly isHost?: boolean;
   readonly onContinue: () => void;
+  readonly onNextRound?: () => void;
 }
 
 export function RoundResultOverlay({
@@ -17,7 +23,9 @@ export function RoundResultOverlay({
   selfId,
   revealUntil,
   serverOffsetMs,
-  onContinue
+  isHost = false,
+  onContinue,
+  onNextRound
 }: RoundResultOverlayProps) {
   const dealer = game.players.find((p) => p.id === game.dealerId);
   const findPlayer = (id: string) => game.players.find((p) => p.id === id);
@@ -32,6 +40,7 @@ export function RoundResultOverlay({
     else draws += 1;
   }
 
+  const hasPenalty = game.penaltyQueue.length > 0 && game.phase === 'PENALTY';
   const dealerMustShoot = dealer ? game.penaltyQueue.includes(dealer.id) : false;
 
   return (
@@ -44,7 +53,11 @@ export function RoundResultOverlay({
       <div className="panel-card modal-panel showdown-card">
         <div className="showdown-header">
           <h2 className="showdown-title">📊 Kết quả ván {game.roundNumber}</h2>
-          <p className="showdown-sub">Xem bài thắng thua trước khi vào phần bóp cò</p>
+          <p className="showdown-sub">
+            {hasPenalty
+              ? 'Xem bài thắng thua trước khi vào vòng quay sinh tử'
+              : 'Không ai phải quay cò ở ván này!'}
+          </p>
         </div>
 
         {dealer && (
@@ -93,7 +106,13 @@ export function RoundResultOverlay({
                   <ChibiAvatar
                     characterId={player.characterId}
                     size={42}
-                    mood={pair.outcome === 'PLAYER_WIN' ? 'happy' : pair.outcome === 'DEALER_WIN' ? 'tense' : 'idle'}
+                    mood={
+                      pair.outcome === 'PLAYER_WIN'
+                        ? 'happy'
+                        : pair.outcome === 'DEALER_WIN'
+                          ? 'tense'
+                          : 'idle'
+                    }
                   />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 800, fontSize: '15px' }}>
@@ -124,41 +143,89 @@ export function RoundResultOverlay({
           })}
         </div>
 
-        {game.penaltyQueue.length > 0 && (
-          <div className="showdown-penalty-box">
-            <div style={{ fontWeight: 800, color: '#fecaca', marginBottom: '4px' }}>
-              🔫 Thứ tự phải bóp cò ({game.penaltyQueue.length} người):
+        {hasPenalty ? (
+          <>
+            <div className="showdown-penalty-box">
+              <div style={{ fontWeight: 800, color: '#fecaca', marginBottom: '4px' }}>
+                🎰 Thứ tự quay cò ({game.penaltyQueue.length} người):
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {game.penaltyQueue.map((id, idx) => {
+                  const p = findPlayer(id);
+                  const isDealerShooter = id === game.dealerId;
+                  return (
+                    <span key={`${id}-${idx}`} className="badge badge-lose">
+                      {idx + 1}. {p?.name ?? 'Người chơi'}
+                      {isDealerShooter ? ' (Cái)' : ''}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-              {game.penaltyQueue.map((id, idx) => {
-                const p = findPlayer(id);
-                const isDealerShooter = id === game.dealerId;
-                return (
-                  <span key={`${id}-${idx}`} className="badge badge-lose">
-                    {idx + 1}. {p?.name ?? 'Người chơi'}
-                    {isDealerShooter ? ' (Cái)' : ''}
-                  </span>
-                );
-              })}
+
+            {revealUntil !== null && (
+              <TurnTimer
+                deadlineAt={revealUntil}
+                totalMs={PENALTY_REVEAL_DELAY_MS}
+                serverOffsetMs={serverOffsetMs}
+                label="Vào vòng quay sau"
+              />
+            )}
+
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              style={{ width: '100%' }}
+              onClick={onContinue}
+            >
+              Vào vòng quay ngay →
+            </button>
+          </>
+        ) : (
+          <>
+            <div
+              className="showdown-penalty-box"
+              style={{
+                background: 'rgba(20, 83, 45, 0.45)',
+                borderColor: 'rgba(74, 222, 128, 0.65)',
+                color: '#bbf7d0',
+                fontWeight: 700
+              }}
+            >
+              🎉 Ván này cả bàn bình an, không ai phải quay cò!
             </div>
-          </div>
+
+            {revealUntil !== null && (
+              <TurnTimer
+                deadlineAt={revealUntil}
+                totalMs={ROUND_END_DELAY_MS}
+                serverOffsetMs={serverOffsetMs}
+                label="Ván mới tự bắt đầu sau"
+              />
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {isHost && onNextRound && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  style={{ flex: 1 }}
+                  onClick={onNextRound}
+                >
+                  Ván tiếp theo →
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-lg"
+                style={{ flex: isHost ? undefined : 1 }}
+                onClick={onContinue}
+              >
+                Xem lại bàn
+              </button>
+            </div>
+          </>
         )}
-
-        <TurnTimer
-          deadlineAt={revealUntil}
-          totalMs={PENALTY_REVEAL_DELAY_MS}
-          serverOffsetMs={serverOffsetMs}
-          label="Vào bắn súng sau"
-        />
-
-        <button
-          type="button"
-          className="btn btn-primary btn-lg"
-          style={{ width: '100%' }}
-          onClick={onContinue}
-        >
-          Vào bắn súng ngay →
-        </button>
       </div>
     </div>
   );

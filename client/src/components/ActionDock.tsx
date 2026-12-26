@@ -1,8 +1,8 @@
 import {
   canDealerCheck,
+  canDealerHit,
+  canPlayerHit,
   canPlayerStand,
-  isPlayerHandAutoStop,
-  MAX_HAND_SIZE,
   type Card,
   type ChatBroadcast,
   type PairResult,
@@ -77,19 +77,32 @@ export function ActionDock({
   const unflippedCount = Math.max(0, selfPlayer.hand.length - flippedCount);
   const allFlipped = unflippedCount === 0;
 
+  const isBusted = allFlipped && myEval?.category === 'BUST';
+  const unsettledOpponentsCount = game.players.filter(
+    (p) => p.id !== game.dealerId && p.alive && !p.settled
+  ).length;
+  const isMaxOr21Player =
+    allFlipped &&
+    (myEval?.category === 'NGU_LINH' ||
+      myEval?.score === 21 ||
+      selfPlayer.hand.length >= 5);
+  const isDealerFull = allFlipped && selfPlayer.hand.length >= 5;
+
+  // Wait for player to flip their card before enabling further HIT/STAND/CHECK (no accidental double-hit on bust & zero spoiler)
   const canHitPlayer =
     isMyTurn &&
     game.phase === 'PLAYER_TURN' &&
-    selfPlayer.hand.length < MAX_HAND_SIZE &&
-    !isPlayerHandAutoStop(myCards) &&
+    allFlipped &&
+    canPlayerHit(myCards) &&
     !busy;
   const canStandNow =
     isMyTurn && game.phase === 'PLAYER_TURN' && allFlipped && canPlayerStand(myCards) && !busy;
 
-  const canDealerHit =
+  const canDealerHitNow =
     isMyTurn &&
     game.phase === 'DEALER_TURN' &&
-    selfPlayer.hand.length < MAX_HAND_SIZE &&
+    allFlipped &&
+    canDealerHit(myCards) &&
     !busy;
   const canDealerCheckNow =
     isMyTurn && game.phase === 'DEALER_TURN' && allFlipped && canDealerCheck(myCards) && !busy;
@@ -123,7 +136,15 @@ export function ActionDock({
           <ChibiAvatar
             characterId={selfPlayer.characterId}
             size={54}
-            mood={!selfPlayer.alive ? 'ko' : isMyPenalty ? 'tense' : allFlipped && outcomeInfo?.label === 'Thắng' ? 'happy' : 'idle'}
+            mood={
+              !selfPlayer.alive
+                ? 'ko'
+                : isMyPenalty || isBusted
+                  ? 'tense'
+                  : allFlipped && outcomeInfo?.label === 'Thắng'
+                    ? 'happy'
+                    : 'idle'
+            }
           />
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -194,58 +215,77 @@ export function ActionDock({
 
           {selfPlayer.alive && game.phase === 'PLAYER_TURN' && isMyTurn && (
             <>
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                disabled={!canHitPlayer}
-                onClick={onHit}
-              >
-                Rút bài
-              </button>
-              <button
-                type="button"
-                className="btn btn-safe btn-lg"
-                disabled={!canStandNow}
-                onClick={onStand}
-                title={
-                  !allFlipped
-                    ? 'Hãy lật bài để xem điểm trước khi dằn'
-                    : canStandNow
-                      ? 'Dừng lượt'
-                      : 'Cần tối thiểu 16 điểm để dằn'
-                }
-              >
-                {!allFlipped
-                  ? 'Lật bài để dằn'
-                  : canStandNow
-                    ? 'Dằn bài'
-                    : 'Cần ≥ 16'}
-              </button>
+              {!allFlipped ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={onFlipAll}
+                >
+                  👀 Lật bài để tiếp tục
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-lg"
+                    disabled={!canHitPlayer}
+                    onClick={onHit}
+                  >
+                    {isBusted ? 'Đã quắc' : isMaxOr21Player ? 'Đã đủ bài' : 'Rút bài'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${isBusted ? 'btn-danger' : 'btn-safe'} btn-lg`}
+                    disabled={!canStandNow}
+                    onClick={onStand}
+                  >
+                    {isBusted
+                      ? 'Qua lượt tiếp theo →'
+                      : isMaxOr21Player
+                        ? 'Dằn & Qua lượt →'
+                        : canStandNow
+                          ? 'Dằn bài'
+                          : 'Cần ≥ 16'}
+                  </button>
+                </>
+              )}
             </>
           )}
 
           {selfPlayer.alive && game.phase === 'DEALER_TURN' && isMyTurn && (
             <>
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                disabled={!canDealerHit}
-                onClick={onHit}
-              >
-                Rút bài
-              </button>
-              <button
-                type="button"
-                className="btn btn-safe btn-lg"
-                disabled={!canDealerCheckNow}
-                onClick={onCheckAll}
-              >
-                {!allFlipped
-                  ? 'Lật bài để xét'
-                  : canDealerCheckNow
-                    ? 'Xét tất cả'
-                    : 'Cần ≥ 15'}
-              </button>
+              {!allFlipped ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={onFlipAll}
+                >
+                  👀 Lật bài để tiếp tục
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-lg"
+                    disabled={!canDealerHitNow}
+                    onClick={onHit}
+                  >
+                    {isBusted ? 'Đã quắc' : isDealerFull ? 'Đủ 5 lá' : 'Rút bài'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${isBusted ? 'btn-danger' : 'btn-safe'} btn-lg`}
+                    disabled={!canDealerCheckNow}
+                    onClick={onCheckAll}
+                  >
+                    {isBusted
+                      ? 'Xét bài & kết thúc ván →'
+                      : canDealerCheckNow
+                        ? 'Xét tất cả →'
+                        : 'Cần ≥ 15'}
+                  </button>
+                </>
+              )}
             </>
           )}
 
@@ -256,7 +296,7 @@ export function ActionDock({
               disabled={busy}
               onClick={onPullTrigger}
             >
-              🔫 BÓP CÒ!
+              🎰 QUAY CÒ!
             </button>
           )}
 
@@ -285,7 +325,7 @@ export function ActionDock({
             game.phase !== 'MATCH_END' && (
               <span className="badge badge-draw">
                 {game.phase === 'PENALTY'
-                  ? 'Đang chờ người thua bóp cò...'
+                  ? 'Đang chờ người thua quay cò...'
                   : 'Đang chờ đến lượt...'}
               </span>
             )}
@@ -299,10 +339,23 @@ export function ActionDock({
         </div>
       </div>
 
-      {selfPlayer.alive && game.phase === 'DEALER_TURN' && isMyTurn && canDealerCheckNow && (
+      {selfPlayer.alive && game.phase === 'PLAYER_TURN' && isMyTurn && isBusted && (
+        <div style={{ fontSize: '14px', color: '#fecaca', fontWeight: 700 }}>
+          Ôi quắc rồi! Không thể rút thêm — bấm <strong>Qua lượt tiếp theo →</strong> để nhường bàn nhé!
+        </div>
+      )}
+
+      {selfPlayer.alive && game.phase === 'DEALER_TURN' && isMyTurn && isBusted && (
+        <div style={{ fontSize: '14px', color: '#fecaca', fontWeight: 700 }}>
+          Nhà cái đã quắc! Còn <strong>{unsettledOpponentsCount}</strong> nhà con chưa xét —
+          bấm <strong>Xét bài</strong> từng người hoặc bấm <strong>Xét bài &amp; kết thúc ván →</strong>.
+        </div>
+      )}
+
+      {selfPlayer.alive && game.phase === 'DEALER_TURN' && isMyTurn && canDealerCheckNow && !isBusted && (
         <div style={{ fontSize: '14px', color: '#fde68a', fontWeight: 700 }}>
-          Mẹo: Bấm nút <strong>Xét bài</strong> ngay trên ghế từng nhà con để lật &amp; so ngay,
-          rồi bạn có thể rút tiếp!
+          Còn <strong>{unsettledOpponentsCount}</strong> nhà con chưa xét — bấm <strong>Xét bài</strong>{' '}
+          trên ghế từng người hoặc bấm <strong>Xét tất cả →</strong>.
         </div>
       )}
     </section>

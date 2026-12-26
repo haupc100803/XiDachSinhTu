@@ -186,6 +186,24 @@ class SoundEngine {
     }
   }
 
+  playGachaWheelSpin(durationMs = 3400): void {
+    // Schedule decelerating roulette peg ticks across the spin duration.
+    const totalSec = durationMs / 1000;
+    const tickCount = 26;
+    for (let i = 0; i < tickCount; i += 1) {
+      const t = i / (tickCount - 1);
+      // Inverse ease-out curve: rapid ticks at first, suspenseful slow ticks at end
+      const delaySec = totalSec * Math.pow(t, 2.05);
+      const pitch = 780 - t * 240 + (i % 2 === 0 ? 45 : 0);
+      this.playTone(pitch, 0.038, {
+        type: 'triangle',
+        endFreq: pitch * 0.55,
+        volume: 0.075 + t * 0.03,
+        delaySec
+      });
+    }
+  }
+
   playTriggerSafe(): void {
     // Crisp metallic dry-fire click + relief chime
     this.playNoise(0.045, { filterFreq: 3600, filterType: 'highpass', volume: 0.18 });

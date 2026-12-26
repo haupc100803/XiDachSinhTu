@@ -113,21 +113,31 @@ export function canDealerCheck(cards: readonly Card[]): boolean {
   return evalResult.score >= DEALER_MIN_CHECK || evalResult.category === 'NGU_LINH' || evalResult.category === 'BUST';
 }
 
-/** Player turn auto-stops immediately on BUST, exact 21, or reaching 5 cards (cards stay hidden). */
-export function isPlayerHandAutoStop(cards: readonly Card[]): boolean {
+/** Whether a player can draw another card (not busted, not 21, and < 5 cards). */
+export function canPlayerHit(cards: readonly Card[]): boolean {
   const evalResult = evaluateHand(cards);
   return (
-    evalResult.category === 'BUST' ||
-    evalResult.category === 'NGU_LINH' ||
-    evalResult.score === BLACKJACK_LIMIT ||
-    cards.length >= MAX_HAND_SIZE
+    cards.length < MAX_HAND_SIZE &&
+    evalResult.category !== 'BUST' &&
+    evalResult.category !== 'NGU_LINH' &&
+    evalResult.score < BLACKJACK_LIMIT
   );
 }
 
-/** Dealer turn auto-stops immediately on BUST or reaching 5 cards. */
-export function isDealerHandAutoStop(cards: readonly Card[]): boolean {
+/** Whether the dealer can draw another card (not busted and < 5 cards). */
+export function canDealerHit(cards: readonly Card[]): boolean {
   const evalResult = evaluateHand(cards);
-  return evalResult.category === 'BUST' || cards.length >= MAX_HAND_SIZE;
+  return cards.length < MAX_HAND_SIZE && evalResult.category !== 'BUST';
+}
+
+/** Player turn stop conditions (BUST, exact 21, or reaching 5 cards). */
+export function isPlayerHandAutoStop(cards: readonly Card[]): boolean {
+  return !canPlayerHit(cards);
+}
+
+/** Dealer turn stop conditions (BUST or reaching 5 cards). */
+export function isDealerHandAutoStop(cards: readonly Card[]): boolean {
+  return !canDealerHit(cards);
 }
 
 /**

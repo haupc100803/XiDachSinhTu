@@ -12,6 +12,7 @@ import {
   MAX_NICKNAME_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  PENALTY_ANIMATION_DELAY_MS,
   PENALTY_REVEAL_DELAY_MS,
   PENALTY_TIMEOUT_MS,
   QUICK_CHAT_PRESETS,
@@ -21,6 +22,7 @@ import {
   sanitizeStateForPlayer,
   startMatch,
   startNextRound,
+  TABLE_REVEAL_DELAY_MS,
   TURN_TIMEOUT_MS,
   type Card,
   type ChatBroadcast,
@@ -81,6 +83,7 @@ interface InternalRoom {
   hostId: string;
   members: InternalMember[];
   gameState: GameState | null;
+  tableRevealUntil: number | null;
   penaltyRevealUntil: number | null;
   turnDeadlineAt: number | null;
   nextRoundAt: number | null;
@@ -91,7 +94,9 @@ interface InternalRoom {
 
 export interface RoomManagerOptions {
   readonly turnTimeoutMs?: number;
+  readonly tableRevealDelayMs?: number;
   readonly penaltyRevealDelayMs?: number;
+  readonly penaltyAnimationDelayMs?: number;
   readonly penaltyTimeoutMs?: number;
   readonly reconnectTimeoutMs?: number;
   readonly roundEndDelayMs?: number;
@@ -107,7 +112,9 @@ export class RoomManager {
   private readonly socketToMember = new Map<string, { roomCode: string; playerId: string }>();
 
   private readonly turnTimeoutMs: number;
+  private readonly tableRevealDelayMs: number;
   private readonly penaltyRevealDelayMs: number;
+  private readonly penaltyAnimationDelayMs: number;
   private readonly penaltyTimeoutMs: number;
   private readonly reconnectTimeoutMs: number;
   private readonly roundEndDelayMs: number;
@@ -119,7 +126,9 @@ export class RoomManager {
 
   constructor(options: RoomManagerOptions = {}) {
     this.turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+    this.tableRevealDelayMs = options.tableRevealDelayMs ?? TABLE_REVEAL_DELAY_MS;
     this.penaltyRevealDelayMs = options.penaltyRevealDelayMs ?? PENALTY_REVEAL_DELAY_MS;
+    this.penaltyAnimationDelayMs = options.penaltyAnimationDelayMs ?? PENALTY_ANIMATION_DELAY_MS;
     this.penaltyTimeoutMs = options.penaltyTimeoutMs ?? PENALTY_TIMEOUT_MS;
     this.reconnectTimeoutMs = options.reconnectTimeoutMs ?? RECONNECT_TIMEOUT_MS;
     this.roundEndDelayMs = options.roundEndDelayMs ?? ROUND_END_DELAY_MS;
@@ -177,6 +186,7 @@ export class RoomManager {
       selfId: playerId,
       members,
       game: room.gameState ? sanitizeStateForPlayer(room.gameState, playerId) : null,
+      tableRevealUntil: room.tableRevealUntil,
       penaltyRevealUntil: room.penaltyRevealUntil,
       turnDeadlineAt: room.turnDeadlineAt,
       nextRoundAt: room.nextRoundAt,
@@ -213,6 +223,7 @@ export class RoomManager {
       hostId: playerId,
       members: [member],
       gameState: null,
+      tableRevealUntil: null,
       penaltyRevealUntil: null,
       turnDeadlineAt: null,
       nextRoundAt: null,
@@ -760,26 +771,37 @@ export class RoomManager {
     if (game.phase === 'PENALTY') {
       const isFirstPenaltyOfRound =
         game.currentPenaltyIndex === 0 && game.roundPenalties.length === 0;
-      const revealDelay =
-        isFirstPenaltyOfRound && this.penaltyRevealDelayMs > 0
-          ? this.penaltyRevealDelayMs
-          : 0;
-      if (revealDelay > 0) {
-        room.penaltyRevealUntil = this.now() + revealDelay;
+      const now = this.now();
+      if (isFirstPenaltyOfRound) {
+        const tableDelay = Math.max(0, this.tableRevealDelayMs);
+        const boardDelay = Math.max(0, this.penaltyRevealDelayMs);
+        room.tableRevealUntil = tableDelay > 0 ? now + tableDelay : null;
+        room.penaltyRevealUntil = boardDelay > 0 ? now + tableDelay + boardDelay : null;
+        const totalDelay = tableDelay + boardDelay + this.penaltyTimeoutMs;
+        room.turnDeadlineAt = now + totalDelay;
+        room.turnTimer = setTimeout(() => {
+          this.handleRoomTurnTimeout(room.roomCode, nextKey);
+        }, totalDelay);
       } else {
+        room.tableRevealUntil = null;
         room.penaltyRevealUntil = null;
+        const totalDelay = Math.max(0, this.penaltyAnimationDelayMs) + this.penaltyTimeoutMs;
+        room.turnDeadlineAt = now + totalDelay;
+        room.turnTimer = setTimeout(() => {
+          this.handleRoomTurnTimeout(room.roomCode, nextKey);
+        }, totalDelay);
       }
-      const totalDelay = revealDelay + this.penaltyTimeoutMs;
-      room.turnDeadlineAt = this.now() + totalDelay;
-      room.turnTimer = setTimeout(() => {
-        this.handleRoomTurnTimeout(room.roomCode, nextKey);
-      }, totalDelay);
       return;
     }
 
     if (game.phase === 'ROUND_END') {
       const roundNumber = game.roundNumber;
-      room.nextRoundAt = this.now() + this.roundEndDelayMs;
+      const now = this.now();
+      const noPenaltiesThisRound = game.roundPenalties.length === 0;
+      const tableDelay = noPenaltiesThisRound ? Math.max(0, this.tableRevealDelayMs) : 0;
+      room.tableRevealUntil = tableDelay > 0 ? now + tableDelay : null;
+      const totalDelay = tableDelay + this.roundEndDelayMs;
+      room.nextRoundAt = now + totalDelay;
       room.nextRoundTimer = setTimeout(() => {
         const currentRoom = this.rooms.get(room.roomCode);
         if (
@@ -791,7 +813,7 @@ export class RoomManager {
           return;
         }
         this.startRoomNextRound(currentRoom);
-      }, this.roundEndDelayMs);
+      }, totalDelay);
     }
   }
 
@@ -907,6 +929,7 @@ export class RoomManager {
       clearTimeout(room.nextRoundTimer);
       room.nextRoundTimer = null;
     }
+    room.tableRevealUntil = null;
     room.penaltyRevealUntil = null;
     room.turnDeadlineAt = null;
     room.nextRoundAt = null;

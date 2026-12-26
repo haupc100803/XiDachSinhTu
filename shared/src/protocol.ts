@@ -25,6 +25,7 @@ export interface RoomStatePayload {
   readonly selfId: string;
   readonly members: readonly RoomMemberView[];
   readonly game: SanitizedGameState | null;
+  readonly tableRevealUntil: number | null;
   readonly penaltyRevealUntil: number | null;
   readonly turnDeadlineAt: number | null;
   readonly nextRoundAt: number | null;

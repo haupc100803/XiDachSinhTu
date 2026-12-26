@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import type { PenaltyRecord, SanitizedPlayerState } from '@xidach/shared';
 import { ChibiAvatar, type AvatarMood } from './ChibiAvatar';
 import { TurnTimer } from './TurnTimer';
@@ -17,6 +18,32 @@ interface RouletteStageProps {
   readonly onPullTrigger: () => void;
 }
 
+type SliceKind = 'SPENT' | 'MYSTERY' | 'SAFE' | 'BULLET';
+
+interface WheelSlice {
+  readonly index: number;
+  readonly kind: SliceKind;
+  readonly startDeg: number;
+  readonly endDeg: number;
+  readonly midDeg: number;
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad)
+  };
+}
+
+function describeSlicePath(cx: number, cy: number, r: number, startDeg: number, endDeg: number) {
+  const start = polarToCartesian(cx, cy, r, startDeg);
+  const end = polarToCartesian(cx, cy, r, endDeg);
+  return `M ${cx} ${cy} L ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 0 1 ${end.x.toFixed(
+    2
+  )} ${end.y.toFixed(2)} Z`;
+}
+
 export function RouletteStage({
   targetPlayer,
   isSelfTarget,
@@ -31,23 +58,125 @@ export function RouletteStage({
 }: RouletteStageProps) {
   const firedChambers = result ? result.chambersFired : targetPlayer.revolver.chambersFired;
   const totalChambers = result ? result.chambersTotal : targetPlayer.revolver.chambersTotal;
-  const remaining = Math.max(1, totalChambers - targetPlayer.revolver.chambersFired);
-  const oddsPercent = Math.round((1 / remaining) * 100);
+  const spentBeforeShot = result ? Math.max(0, result.chambersFired - 1) : targetPlayer.revolver.chambersFired;
+  const remainingCount = Math.max(1, totalChambers - spentBeforeShot);
+  const oddsPercent = Math.round((1 / remainingCount) * 100);
   const isHit = status === 'result' && result?.fired === true;
   const isSafe = status === 'result' && result?.fired === false;
+
+  // Compute deterministic gacha wheel layout once per shot so it never shifts mid-spin.
+  const wheelPlan = useMemo(() => {
+    const slices: WheelSlice[] = [];
+    const total = Math.max(6, totalChambers);
+    const step = 360 / total;
+
+    if (!result) {
+      for (let i = 0; i < total; i += 1) {
+        const startDeg = i * step;
+        const endDeg = startDeg + step;
+        slices.push({
+          index: i,
+          kind: i < spentBeforeShot ? 'SPENT' : 'MYSTERY',
+          startDeg,
+          endDeg,
+          midDeg: startDeg + step / 2
+        });
+      }
+      return { slices, targetIndex: spentBeforeShot, finalRotationDeg: 0 };
+    }
+
+    // Place 1 BULLET slice among remaining active indices
+    const activeIndices: number[] = [];
+    for (let i = spentBeforeShot; i < total; i += 1) {
+      activeIndices.push(i);
+    }
+    const seed =
+      result.playerId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
+      result.chambersFired * 31;
+    const bulletIndex = activeIndices[seed % activeIndices.length]!;
+    const safeIndices = activeIndices.filter((i) => i !== bulletIndex);
+    const targetIndex = result.fired
+      ? bulletIndex
+      : safeIndices[(seed + 7) % Math.max(1, safeIndices.length)] ?? bulletIndex;
+
+    for (let i = 0; i < total; i += 1) {
+      const startDeg = i * step;
+      const endDeg = startDeg + step;
+      let kind: SliceKind = 'SAFE';
+      if (i < spentBeforeShot) kind = 'SPENT';
+      else if (i === bulletIndex) kind = 'BULLET';
+      slices.push({
+        index: i,
+        kind,
+        startDeg,
+        endDeg,
+        midDeg: startDeg + step / 2
+      });
+    }
+
+    // Bring target slice's midpoint cleanly under the 12 o'clock pointer after 6 full spins.
+    const targetMid = targetIndex * step + step / 2;
+    const baseLanding = (360 - targetMid) % 360;
+    const jitter = ((seed % 19) - 9) * 1.1; // strictly inside [-9.9, +9.9] deg
+    const finalRotationDeg = 6 * 360 + baseLanding + jitter;
+
+    return { slices, targetIndex, finalRotationDeg };
+  }, [result, spentBeforeShot, totalChambers]);
+
+  const [rotationDeg, setRotationDeg] = useState(0);
+
+  useEffect(() => {
+    if (status === 'aiming') {
+      setRotationDeg(0);
+      return;
+    }
+    if (status === 'spinning') {
+      setRotationDeg(0);
+      const raf1 = window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          setRotationDeg(wheelPlan.finalRotationDeg);
+        });
+      });
+      return () => window.cancelAnimationFrame(raf1);
+    }
+    if (status === 'result') {
+      setRotationDeg(wheelPlan.finalRotationDeg);
+    }
+  }, [status, wheelPlan.finalRotationDeg]);
 
   let mood: AvatarMood = 'tense';
   if (isHit) mood = 'ko';
   else if (isSafe) mood = 'happy';
 
-  const angles = [0, 60, 120, 180, 240, 300];
+  const getSliceStyle = (kind: SliceKind, isLanded: boolean) => {
+    switch (kind) {
+      case 'SPENT':
+        return { fill: '#1e293b', label: 'ĐÃ BẮN', icon: '○', textColor: '#94a3b8' };
+      case 'MYSTERY':
+        return { fill: '#334155', label: 'ẨN', icon: '?', textColor: '#fde68a' };
+      case 'BULLET':
+        return {
+          fill: isLanded ? '#dc2626' : '#991b1b',
+          label: 'BÙM!',
+          icon: '💥',
+          textColor: '#fef08a'
+        };
+      case 'SAFE':
+        return {
+          fill: isLanded ? '#16a34a' : '#14532d',
+          label: 'THOÁT',
+          icon: '✨',
+          textColor: '#dcfce7'
+        };
+    }
+  };
 
   return (
     <div
       className="modal-backdrop roulette-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Sân khấu cò quay sinh tử"
+      aria-label="Vòng quay sinh tử"
     >
       <div
         className={`roulette-card ${isHit ? 'is-hit anim-stage-shake' : isSafe ? 'is-safe' : ''}`}
@@ -55,14 +184,16 @@ export function RouletteStage({
         <div className="roulette-kicker">
           {status === 'result'
             ? isHit
-              ? '💥 PHÁT ĐẠN CHÍ MẠNG!'
-              : '😮‍💨 PHÁT ĐẠN RỖNG!'
-            : '🎯 CÒ QUAY SINH TỬ'}
+              ? '💥 TRÚNG ĐẠN CHÍ MẠNG!'
+              : '😮‍💨 TÁCH! THOÁT NẠN!'
+            : status === 'spinning'
+              ? '🎰 ĐANG QUAY Ổ ĐẠN...'
+              : '🎯 VÒNG QUAY SINH TỬ'}
         </div>
 
         <div className="roulette-actor">
           <div className={`roulette-avatar-wrap ${isHit ? 'is-hit' : ''}`}>
-            <ChibiAvatar characterId={targetPlayer.characterId} size={86} mood={mood} />
+            <ChibiAvatar characterId={targetPlayer.characterId} size={74} mood={mood} />
             {isHit && (
               <div className="comic-burst anim-boom-burst" aria-hidden="true">
                 BÙM!
@@ -79,127 +210,81 @@ export function RouletteStage({
               {targetPlayer.name} {isSelfTarget ? '(Bạn)' : ''}
             </div>
             <div className="roulette-odds">
-              Ổ đạn đã bóp: <strong>{firedChambers}/{totalChambers}</strong>
+              Ổ đạn: <strong>{firedChambers}/{totalChambers}</strong>
               {status !== 'result' && (
-                <span> • Tỉ lệ nổ: <strong>{oddsPercent}%</strong></span>
+                <span> • Tỉ lệ BÙM: <strong>{oddsPercent}%</strong></span>
               )}
             </div>
             {reasonText && <div className="roulette-reason">{reasonText}</div>}
           </div>
         </div>
 
-        {/* Stylized cartoon revolver + spinning cylinder */}
-        <div className="roulette-gun-stage" aria-hidden="true">
+        {/* Gacha-style 6-chamber roulette wheel */}
+        <div className="gacha-wheel-stage" aria-hidden="true">
+          <div className="gacha-pointer">▼</div>
           <svg
-            viewBox="0 0 280 150"
-            className="roulette-gun-svg"
-            role="presentation"
+            viewBox="0 0 260 260"
+            className={`gacha-wheel-svg ${status === 'spinning' ? 'is-spinning' : ''}`}
+            style={{ transform: `rotate(${rotationDeg}deg)` }}
           >
-            {/* Cartoon wooden handle */}
-            <path
-              d="M 48 88 L 32 136 Q 30 144 42 144 L 66 142 Q 74 140 76 130 L 82 92 Z"
-              fill="#7c3f1d"
-              stroke="#2a1205"
-              strokeWidth="4"
-              strokeLinejoin="round"
-            />
-            <path d="M 52 98 L 46 130" stroke="#a65a2e" strokeWidth="4" strokeLinecap="round" />
+            {/* Outer brass bezel */}
+            <circle cx="130" cy="130" r="124" fill="#78350f" stroke="#fde047" strokeWidth="5" />
+            <circle cx="130" cy="130" r="114" fill="#0f172a" />
 
-            {/* Trigger guard & trigger */}
-            <path
-              d="M 80 92 Q 96 116 122 92"
-              fill="none"
-              stroke="#475569"
-              strokeWidth="6"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 96 90 Q 100 100 94 104"
-              fill="none"
-              stroke="#cbd5e1"
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-
-            {/* Barrel */}
-            <rect
-              x="148"
-              y="46"
-              width="98"
-              height="28"
-              rx="8"
-              fill="#64748b"
-              stroke="#1e293b"
-              strokeWidth="4"
-            />
-            <rect x="158" y="52" width="76" height="6" rx="3" fill="#cbd5e1" opacity="0.65" />
-            <rect x="234" y="38" width="8" height="10" rx="2" fill="#f59e0b" stroke="#1e293b" strokeWidth="2.5" />
-
-            {/* Frame body */}
-            <path
-              d="M 62 56 L 156 44 L 156 94 L 74 94 Q 56 94 56 76 Q 56 60 62 56 Z"
-              fill="#475569"
-              stroke="#1e293b"
-              strokeWidth="4"
-              strokeLinejoin="round"
-            />
-            {/* Brass hammer */}
-            <path
-              d="M 60 58 L 44 38 Q 48 32 58 38 L 72 52 Z"
-              fill="#f59e0b"
-              stroke="#1e293b"
-              strokeWidth="3.5"
-              strokeLinejoin="round"
-            />
-
-            {/* Rotating 6-chamber cylinder */}
-            <g className={status === 'spinning' ? 'anim-cylinder-spin' : ''}>
-              <circle
-                cx="124"
-                cy="70"
-                r="29"
-                fill="#334155"
-                stroke="#fbbf24"
-                strokeWidth="3.5"
-              />
-              {angles.map((angle, idx) => {
-                const rad = ((angle - 90) * Math.PI) / 180;
-                const cx = 124 + Math.cos(rad) * 16.5;
-                const cy = 70 + Math.sin(rad) * 16.5;
-                const spent = idx < firedChambers;
-                const blast = isHit && idx === firedChambers - 1;
-                return (
-                  <circle
-                    key={angle}
-                    cx={cx}
-                    cy={cy}
-                    r="6.2"
-                    fill={blast ? '#fde047' : spent ? '#090d16' : '#e2e8f0'}
-                    stroke="#0f172a"
-                    strokeWidth="2"
+            {wheelPlan.slices.map((slice) => {
+              const isLanded = status === 'result' && slice.index === wheelPlan.targetIndex;
+              const style = getSliceStyle(slice.kind, isLanded);
+              const labelPos = polarToCartesian(130, 130, 72, slice.midDeg);
+              const iconPos = polarToCartesian(130, 130, 92, slice.midDeg);
+              const isMysteryAlt = slice.kind === 'MYSTERY' && slice.index % 2 === 1;
+              return (
+                <g key={slice.index}>
+                  <path
+                    d={describeSlicePath(130, 130, 112, slice.startDeg, slice.endDeg)}
+                    fill={isMysteryAlt ? '#475569' : style.fill}
+                    stroke={isLanded ? '#fde047' : '#fbbf24'}
+                    strokeWidth={isLanded ? '4.5' : '2.2'}
                   />
-                );
-              })}
-              <circle cx="124" cy="70" r="4.5" fill="#fbbf24" stroke="#0f172a" strokeWidth="1.5" />
-            </g>
+                  <text
+                    x={iconPos.x}
+                    y={iconPos.y}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="20"
+                    fontWeight="800"
+                    fill={style.textColor}
+                    transform={`rotate(${slice.midDeg} ${iconPos.x} ${iconPos.y})`}
+                  >
+                    {style.icon}
+                  </text>
+                  <text
+                    x={labelPos.x}
+                    y={labelPos.y}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="14"
+                    fontWeight="800"
+                    fill={style.textColor}
+                    transform={`rotate(${slice.midDeg} ${labelPos.x} ${labelPos.y})`}
+                  >
+                    {style.label}
+                  </text>
+                </g>
+              );
+            })}
 
-            {/* Cartoon muzzle effect */}
-            {isHit && (
-              <g className="anim-boom-burst">
-                <polygon
-                  points="246,60 264,34 260,54 278,52 262,64 276,82 256,70 250,90 248,70 238,60"
-                  fill="#fde047"
-                  stroke="#ef4444"
-                  strokeWidth="3"
-                />
-              </g>
-            )}
-            {isSafe && (
-              <g className="anim-boom-burst" opacity="0.9">
-                <circle cx="256" cy="58" r="10" fill="#e2e8f0" />
-                <circle cx="266" cy="52" r="7" fill="#cbd5e1" />
-              </g>
-            )}
+            {/* Center hub */}
+            <circle cx="130" cy="130" r="28" fill="#1e293b" stroke="#fbbf24" strokeWidth="4" />
+            <text
+              x="130"
+              y="130"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize="20"
+              fill="#fde047"
+            >
+              🔫
+            </text>
           </svg>
         </div>
 
@@ -207,12 +292,12 @@ export function RouletteStage({
         {status === 'result' && result ? (
           <div className={`roulette-result-box ${isHit ? 'hit' : 'safe'}`}>
             {isHit
-              ? `${targetPlayer.name} đã trúng đạn và bị loại (chuyển sang xem).`
+              ? `${targetPlayer.name} đã trúng đạn và bị loại (chuyển sang chế độ xem)!`
               : `${targetPlayer.name} thoát nạn ngoạn mục! (${result.chambersFired}/${result.chambersTotal})`}
           </div>
         ) : status === 'spinning' ? (
           <div className="roulette-result-box spinning">
-            Đang bóp cò... nín thở nhé!
+            Vòng quay đang chậm dần... nín thở xem kim dừng ở đâu!
           </div>
         ) : (
           <>
@@ -221,7 +306,7 @@ export function RouletteStage({
                 deadlineAt={turnDeadlineAt}
                 totalMs={totalMs}
                 serverOffsetMs={serverOffsetMs}
-                label={isSelfTarget ? 'Tự bóp sau' : 'Đang đếm ngược'}
+                label={isSelfTarget ? 'Tự quay sau' : 'Đang đếm ngược'}
               />
             )}
 
@@ -232,11 +317,11 @@ export function RouletteStage({
                 disabled={busy}
                 onClick={onPullTrigger}
               >
-                {busy ? 'Đang bóp cò...' : '🔫 BÓP CÒ NGAY!'}
+                {busy ? 'Đang khởi động...' : '🎰 QUAY CÒ NGAY!'}
               </button>
             ) : (
               <div className="roulette-waiting">
-                Đang chờ <strong>{targetPlayer.name}</strong> lấy hết can đảm bóp cò...
+                Đang chờ <strong>{targetPlayer.name}</strong> bấm quay cò sinh tử...
               </div>
             )}
           </>
