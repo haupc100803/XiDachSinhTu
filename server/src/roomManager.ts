@@ -415,8 +415,41 @@ export class RoomManager {
       type: 'PLAYER_ACTION',
       playerId: member.id,
       actionType: action.type,
-      targetPlayerId: action.type === 'CHECK_PLAYER' ? action.targetPlayerId : undefined
+      targetPlayerId:
+        action.type === 'CHECK_PLAYER' ||
+        action.type === 'RAISE_STAKES' ||
+        action.type === 'FOLD_PLAYER'
+          ? action.targetPlayerId
+          : undefined
     });
+
+    if (action.type === 'FOLD_PLAYER') {
+      const targetPlayer = prev.players.find((p) => p.id === action.targetPlayerId);
+      if (targetPlayer) {
+        this.onGameEvent?.(room.roomCode, {
+          type: 'DEALER_FOLDED',
+          dealerId: member.id,
+          targetPlayerId: action.targetPlayerId,
+          avoidedStakes: targetPlayer.stakes
+        });
+      }
+    }
+
+    if (action.type === 'RAISE_STAKES') {
+      const targetId =
+        next.phase === 'DEALER_TURN' && action.targetPlayerId
+          ? action.targetPlayerId
+          : member.id;
+      const targetPlayer = next.players.find((p) => p.id === targetId);
+      if (targetPlayer) {
+        this.onGameEvent?.(room.roomCode, {
+          type: 'STAKES_RAISED',
+          byPlayerId: member.id,
+          targetPlayerId: targetId,
+          stakes: targetPlayer.stakes
+        });
+      }
+    }
 
     this.emitDiffEvents(room.roomCode, prev, next);
     this.syncPhaseTimer(room);

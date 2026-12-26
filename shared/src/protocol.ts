@@ -45,6 +45,18 @@ export type GameEventNotification =
       readonly targetPlayerId?: string;
     }
   | {
+      readonly type: 'STAKES_RAISED';
+      readonly byPlayerId: string;
+      readonly targetPlayerId: string;
+      readonly stakes: number;
+    }
+  | {
+      readonly type: 'DEALER_FOLDED';
+      readonly dealerId: string;
+      readonly targetPlayerId: string;
+      readonly avoidedStakes: number;
+    }
+  | {
       readonly type: 'PAIR_SETTLED';
       readonly result: PairResult;
     }

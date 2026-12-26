@@ -15,6 +15,8 @@ interface RouletteStageProps {
   readonly serverOffsetMs: number;
   readonly busy: boolean;
   readonly reasonText?: string | null;
+  readonly shotProgressText?: string | null;
+  readonly mode?: 'modal' | 'hud-3d';
   readonly onPullTrigger: () => void;
 }
 
@@ -54,6 +56,8 @@ export function RouletteStage({
   serverOffsetMs,
   busy,
   reasonText = null,
+  shotProgressText = null,
+  mode = 'modal',
   onPullTrigger
 }: RouletteStageProps) {
   const firedChambers = result ? result.chambersFired : targetPlayer.revolver.chambersFired;
@@ -171,15 +175,19 @@ export function RouletteStage({
     }
   };
 
+  const isHud3d = mode === 'hud-3d';
+
   return (
     <div
-      className="modal-backdrop roulette-backdrop"
+      className={isHud3d ? 'roulette-3d-dock' : 'modal-backdrop roulette-backdrop'}
       role="dialog"
-      aria-modal="true"
+      aria-modal={isHud3d ? 'false' : 'true'}
       aria-label="Vòng quay sinh tử"
     >
       <div
-        className={`roulette-card ${isHit ? 'is-hit anim-stage-shake' : isSafe ? 'is-safe' : ''}`}
+        className={`roulette-card ${isHud3d ? 'is-hud-3d' : ''} ${
+          isHit ? 'is-hit anim-stage-shake' : isSafe ? 'is-safe' : ''
+        }`}
       >
         <div className="roulette-kicker">
           {status === 'result'
@@ -213,6 +221,11 @@ export function RouletteStage({
               Ổ đạn: <strong>{firedChambers}/{totalChambers}</strong>
               {status !== 'result' && (
                 <span> • Tỉ lệ BÙM: <strong>{oddsPercent}%</strong></span>
+              )}
+              {shotProgressText && (
+                <span className="badge badge-stakes" style={{ marginLeft: '6px' }}>
+                  {shotProgressText}
+                </span>
               )}
             </div>
             {reasonText && <div className="roulette-reason">{reasonText}</div>}

@@ -273,6 +273,13 @@ class SoundEngine {
   playChat(): void {
     this.playTone(460, 0.08, { type: 'sine', endFreq: 560, volume: 0.06 });
   }
+
+  playRaiseStakes(): void {
+    // Low punchy thump + rising brass-like dual chime
+    this.playTone(125, 0.2, { type: 'sine', endFreq: 58, volume: 0.22 });
+    this.playTone(440, 0.14, { type: 'triangle', endFreq: 587.33, volume: 0.14, delaySec: 0.04 });
+    this.playTone(659.25, 0.24, { type: 'triangle', endFreq: 880, volume: 0.15, delaySec: 0.13 });
+  }
 }
 
 export const sound = new SoundEngine();

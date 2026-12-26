@@ -137,7 +137,7 @@ describe('engine - opening naturals', () => {
     });
 
     expect(state.phase).toBe('PENALTY');
-    expect(state.penaltyQueue).toEqual(['p0']);
+    expect(state.penaltyQueue).toEqual(['p0', 'p0']);
     expect(state.currentTurnPlayerId).toBe('p0');
   });
 });
@@ -276,7 +276,7 @@ describe('engine - dealer turn rules', () => {
     expect(state.phase).toBe('PENALTY');
     expect(state.pairResults.every((r) => r.outcome === 'PLAYER_WIN')).toBe(true);
     expect(state.pairResults.every((r) => r.settledBy === 'DEALER_CHECK')).toBe(true);
-    expect(state.penaltyQueue).toEqual(['p0']);
+    expect(state.penaltyQueue).toEqual(['p0', 'p0']);
   });
 
   it('does NOT force-stop dealer on 3-card 21', () => {
@@ -334,12 +334,13 @@ describe('engine - timeouts', () => {
     state = handleTurnTimeout(state); // dealer timeout
 
     expect(state.phase).toBe('PENALTY');
-    expect(state.penaltyQueue).toEqual(['p0']);
+    expect(state.penaltyQueue).toEqual(['p0', 'p0']);
     expect(state.players.find((p) => p.id === 'p0')?.hand).toHaveLength(4);
 
-    state = handleTurnTimeout(state); // penalty timeout
+    state = handleTurnTimeout(state); // penalty pull 1
+    state = handleTurnTimeout(state); // penalty pull 2
     expect(state.phase).toBe('ROUND_END');
-    expect(state.players.find((p) => p.id === 'p0')?.revolver.chambersFired).toBe(1);
+    expect(state.players.find((p) => p.id === 'p0')?.revolver.chambersFired).toBe(2);
   });
 });
 
@@ -505,5 +506,141 @@ describe('engine - penalties, rotation, match end, and disconnects', () => {
     expect(state.phase).toBe('ROUND_END');
     const round2 = startNextRound(state, () => 0.99);
     expect(round2.dealerId).toBe('p1');
+  });
+
+  it('supports bullet-raising (RAISE_STAKES) for player & dealer and queues multiple pulls', () => {
+    // bulletPosition = 5 so first pulls survive
+    const lobby = createInitialGameState(makePlayers(3), () => 0.99);
+    const deck = deal3(
+      [c('10', 'spades'), c('9', 'spades')], // dealer p0: 19
+      [c('10', 'hearts'), c('6', 'hearts')], // p1: 16 (loses)
+      [c('10', 'clubs'), c('10', 'diamonds')] // p2: 20 (wins)
+    );
+
+    let state = startMatch(lobby, () => 0.99, { initialDealerSeatIndex: 0, deck });
+    // Player p1 raises 1 -> 2 -> 3, rejecting 4
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    expect(state.players.find((p) => p.id === 'p1')?.stakes).toBe(3);
+    expect(() => applyAction(state, 'p1', { type: 'RAISE_STAKES' })).toThrow(GameRuleError);
+    state = applyAction(state, 'p1', { type: 'STAND' });
+
+    // p2 keeps stake 1 and stands
+    state = applyAction(state, 'p2', { type: 'STAND' });
+
+    // Dealer raises p2 from 1 -> 2 before checking all
+    state = applyAction(state, 'p0', { type: 'RAISE_STAKES', targetPlayerId: 'p2' });
+    expect(state.players.find((p) => p.id === 'p2')?.stakes).toBe(2);
+    state = applyAction(state, 'p0', { type: 'CHECK_ALL' });
+
+    // Cannot raise already settled player
+    expect(() =>
+      applyAction(state, 'p0', { type: 'RAISE_STAKES', targetPlayerId: 'p2' })
+    ).toThrow(GameRuleError);
+
+    // p1 lost with stakes=3 -> queued 3 times! Dealer won 3 vs lost 2 -> dealer is safe!
+    expect(state.phase).toBe('PENALTY');
+    expect(state.penaltyQueue).toEqual(['p1', 'p1', 'p1']);
+    state = applyAction(state, 'p1', { type: 'PULL_TRIGGER' });
+    expect(state.phase).toBe('PENALTY');
+    expect(state.currentTurnPlayerId).toBe('p1');
+    state = applyAction(state, 'p1', { type: 'PULL_TRIGGER' });
+    state = applyAction(state, 'p1', { type: 'PULL_TRIGGER' });
+    expect(state.phase).toBe('ROUND_END');
+    expect(state.players.find((p) => p.id === 'p1')?.revolver.chambersFired).toBe(3);
+  });
+
+  it('skips remaining queued pulls if a raised player explodes early and weighs dealer pulls', () => {
+    // bulletPosition = 0 (fires on 1st pull)
+    const lobby = createInitialGameState(makePlayers(3), () => 0);
+    const deck = deal3(
+      [c('10', 'spades'), c('6', 'spades')], // dealer p0: 16 (loses both)
+      [c('10', 'hearts'), c('8', 'hearts')], // p1: 18 (wins, raises to 3)
+      [c('10', 'clubs'), c('9', 'clubs')] // p2: 19 (wins, stake 1)
+    );
+
+    let state = startMatch(lobby, () => 0, { initialDealerSeatIndex: 0, deck });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'STAND' });
+    state = applyAction(state, 'p2', { type: 'STAND' });
+    state = applyAction(state, 'p0', { type: 'CHECK_ALL' });
+
+    // Dealer lost 3 + 1 = 4, capped at MAX_PAIR_STAKES = 3 pulls
+    expect(state.penaltyQueue).toEqual(['p0', 'p0', 'p0']);
+    state = applyAction(state, 'p0', { type: 'PULL_TRIGGER' }); // explodes on pull 1 -> skips pulls 2 & 3
+    expect(state.phase).toBe('ROUND_END');
+    expect(state.players.find((p) => p.id === 'p0')?.alive).toBe(false);
+    expect(state.players.find((p) => p.id === 'p0')?.revolver.chambersFired).toBe(1);
+  });
+
+  it('allows dealer to fold a raised pair (concedes 1 shot, keeps player cards hidden)', () => {
+    const lobby = createInitialGameState(makePlayers(3), () => 0.99);
+    const deck = deal3(
+      [c('9', 'spades'), c('5', 'spades')], // dealer p0: 14 (< 15 still allowed to fold raised player!)
+      [c('10', 'hearts'), c('8', 'hearts')], // p1: 18, raises to ×3
+      [c('10', 'clubs'), c('9', 'clubs')] // p2: 19, default ×1
+    );
+
+    let state = startMatch(lobby, () => 0.99, { initialDealerSeatIndex: 0, deck });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'STAND' });
+    state = applyAction(state, 'p2', { type: 'STAND' });
+
+    // Cannot fold p2 (stake is 1)
+    expect(() =>
+      applyAction(state, 'p0', { type: 'FOLD_PLAYER', targetPlayerId: 'p2' })
+    ).toThrow(GameRuleError);
+
+    // Dealer folds raised p1 -> p1 wins with cardsRevealed=false, dealer owes only 1 weight (not 3!)
+    state = applyAction(state, 'p0', { type: 'FOLD_PLAYER', targetPlayerId: 'p1' });
+    const p1State = state.players.find((p) => p.id === 'p1')!;
+    expect(p1State.cardsRevealed).toBe(false);
+    expect(p1State.settled).toBe(true);
+    const foldPair = state.pairResults.find((r) => r.playerId === 'p1')!;
+    expect(foldPair.settledBy).toBe('DEALER_FOLD');
+    expect(foldPair.outcome).toBe('PLAYER_WIN');
+    expect(foldPair.stakes).toBe(1);
+    expect(foldPair.playerHand).toBeNull();
+    expect(foldPair.playerEval).toBeNull();
+
+    // Dealer hits to 18 and checks p2 (19 vs 18 => p2 wins 1)
+    const deckWithExtra = state.deck;
+    expect(deckWithExtra.length).toBeGreaterThan(0);
+    state = applyAction(state, 'p0', { type: 'HIT' });
+    if (state.phase === 'DEALER_TURN') {
+      state = applyAction(state, 'p0', { type: 'CHECK_ALL' });
+    }
+    // Dealer lost 1 (fold p1) + 1 (p2) = 2 (NOT 3 + 1 = 4!)
+    expect(state.phase).toBe('PENALTY');
+    expect(state.penaltyQueue).toEqual(['p0', 'p0']);
+    // p1's cards stay strictly hidden
+    expect(state.players.find((p) => p.id === 'p1')?.cardsRevealed).toBe(false);
+  });
+
+  it('forbids dealer from folding after drawing an extra card', () => {
+    const lobby = createInitialGameState(makePlayers(3), () => 0.99);
+    // Dealer p0 starts at 14 (9 + 5), hits 2 -> 16 (still in DEALER_TURN)
+    const deck = deal3(
+      [c('9', 'spades'), c('5', 'spades')], // p0: 14
+      [c('10', 'hearts'), c('8', 'hearts')], // p1: 18 (raises to ×2)
+      [c('10', 'clubs'), c('9', 'clubs')], // p2: 19
+      [c('2', 'diamonds')] // p0's 3rd card -> 16
+    );
+
+    let state = startMatch(lobby, () => 0.99, { initialDealerSeatIndex: 0, deck });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'STAND' });
+    state = applyAction(state, 'p2', { type: 'STAND' });
+
+    expect(state.phase).toBe('DEALER_TURN');
+    state = applyAction(state, 'p0', { type: 'HIT' });
+    expect(state.phase).toBe('DEALER_TURN');
+    expect(state.players.find((p) => p.id === 'p0')?.hand).toHaveLength(3);
+
+    expect(() =>
+      applyAction(state, 'p0', { type: 'FOLD_PLAYER', targetPlayerId: 'p1' })
+    ).toThrow(GameRuleError);
   });
 });

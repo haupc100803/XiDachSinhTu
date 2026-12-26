@@ -67,6 +67,7 @@ export function sanitizeStateForPlayer(
       cardsRevealed: player.cardsRevealed,
       turnDone: player.turnDone,
       settled: player.settled,
+      stakes: player.stakes,
       revolver: toPublicRevolver(player.revolver),
       eliminatedAtRound: player.eliminatedAtRound
     };

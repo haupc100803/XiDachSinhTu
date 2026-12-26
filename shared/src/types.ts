@@ -37,6 +37,7 @@ export type PairSettledBy =
   | 'NATURAL'
   | 'DEALER_CHECK'
   | 'DEALER_AUTO'
+  | 'DEALER_FOLD'
   | 'DISCONNECT_FORFEIT';
 
 export interface RevolverState {
@@ -55,9 +56,10 @@ export interface PublicRevolverState {
 export interface PairResult {
   readonly playerId: string;
   readonly outcome: PairOutcome;
-  readonly playerHand: readonly Card[];
+  readonly stakes: number;
+  readonly playerHand: readonly Card[] | null;
   readonly dealerHand: readonly Card[] | null;
-  readonly playerEval: HandEvaluation;
+  readonly playerEval: HandEvaluation | null;
   readonly dealerEval: HandEvaluation | null;
   readonly settledBy: PairSettledBy;
 }
@@ -101,6 +103,7 @@ export interface PlayerGameState {
   readonly cardsRevealed: boolean;
   readonly turnDone: boolean;
   readonly settled: boolean;
+  readonly stakes: number;
   readonly revolver: RevolverState;
   readonly eliminatedAtRound: number | null;
 }
@@ -135,6 +138,7 @@ export interface SanitizedPlayerState {
   readonly cardsRevealed: boolean;
   readonly turnDone: boolean;
   readonly settled: boolean;
+  readonly stakes: number;
   readonly revolver: PublicRevolverState;
   readonly eliminatedAtRound: number | null;
 }
@@ -160,6 +164,8 @@ export interface SanitizedGameState {
 export type GameAction =
   | { readonly type: 'HIT' }
   | { readonly type: 'STAND' }
+  | { readonly type: 'RAISE_STAKES'; readonly targetPlayerId?: string }
+  | { readonly type: 'FOLD_PLAYER'; readonly targetPlayerId: string }
   | { readonly type: 'CHECK_PLAYER'; readonly targetPlayerId: string }
   | { readonly type: 'CHECK_ALL' }
   | { readonly type: 'PULL_TRIGGER' };

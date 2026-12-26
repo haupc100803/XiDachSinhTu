@@ -1,11 +1,5 @@
 import { useEffect, useState } from 'react';
-import type {
-  EmoteBroadcast,
-  PairResult,
-  RoomMemberView,
-  RoundPhase,
-  SanitizedPlayerState
-} from '@xidach/shared';
+import { MAX_PAIR_STAKES, type EmoteBroadcast, type PairResult, type RoomMemberView, type RoundPhase, type SanitizedPlayerState } from '@xidach/shared';
 import { ChibiAvatar, type AvatarMood } from './ChibiAvatar';
 import { PlayingCard } from './PlayingCard';
 import { RevolverCylinder } from './RevolverCylinder';
@@ -20,9 +14,12 @@ interface PlayerSeatProps {
   readonly pairResult: PairResult | undefined;
   readonly activeEmote: EmoteBroadcast | undefined;
   readonly canDealerCheckThis: boolean;
+  readonly canDealerFoldThis?: boolean;
   readonly serverOffsetMs: number;
   readonly dense?: boolean;
   readonly onCheckPlayer: (targetPlayerId: string) => void;
+  readonly onRaisePlayer?: (targetPlayerId: string) => void;
+  readonly onFoldPlayer?: (targetPlayerId: string) => void;
 }
 
 export function PlayerSeat({
@@ -34,9 +31,12 @@ export function PlayerSeat({
   pairResult,
   activeEmote,
   canDealerCheckThis,
+  canDealerFoldThis = false,
   serverOffsetMs,
   dense = false,
-  onCheckPlayer
+  onCheckPlayer,
+  onRaisePlayer,
+  onFoldPlayer
 }: PlayerSeatProps) {
   const isPenaltyTurn = isCurrentTurn && phase === 'PENALTY';
   const connected = member?.connected ?? true;
@@ -95,6 +95,9 @@ export function PlayerSeat({
 
       <div className="seat-badges">
         {isDealer && <span className="badge badge-dealer">★ Nhà cái</span>}
+        {player.alive && player.stakes > 1 && (
+          <span className="badge badge-stakes">🔥 ×{player.stakes} phát</span>
+        )}
         {!player.alive && <span className="badge badge-ko">✖ Bị loại</span>}
         {player.alive && !connected && (
           <span className="badge badge-offline">
@@ -114,7 +117,9 @@ export function PlayerSeat({
           !player.settled && <span className="badge badge-draw">Đã dằn</span>}
         {outcomeInfo && (
           <span className={`badge ${outcomeInfo.badgeClass}`}>
-            {outcomeInfo.symbol} {outcomeInfo.label}
+            {pairResult?.settledBy === 'DEALER_FOLD'
+              ? '🏳️ Cái bỏ kèo'
+              : `${outcomeInfo.symbol} ${outcomeInfo.label}`}
           </span>
         )}
       </div>
@@ -137,15 +142,38 @@ export function PlayerSeat({
         </>
       )}
 
-      {canDealerCheckThis && (
-        <button
-          type="button"
-          className="btn btn-primary"
-          style={{ width: '100%' }}
-          onClick={() => onCheckPlayer(player.id)}
-        >
-          Xét bài
-        </button>
+      {(canDealerCheckThis || canDealerFoldThis) && (
+        <div className="seat-3d-actions" style={{ width: '100%', flexWrap: 'wrap' }}>
+          {canDealerCheckThis && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ flex: 1 }}
+              onClick={() => onCheckPlayer(player.id)}
+            >
+              Xét{player.stakes > 1 ? ` ×${player.stakes}` : ' bài'}
+            </button>
+          )}
+          {canDealerFoldThis && onFoldPlayer && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onFoldPlayer(player.id)}
+              title="Không theo kèo tố: chịu thua 1 phát và không xem bài"
+            >
+              🏳️ Bỏ
+            </button>
+          )}
+          {canDealerCheckThis && onRaisePlayer && player.stakes < MAX_PAIR_STAKES && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => onRaisePlayer(player.id)}
+            >
+              🔥 +1
+            </button>
+          )}
+        </div>
       )}
     </article>
   );

@@ -47,7 +47,9 @@ export function HistoryDrawer({ open, game, onClose }: HistoryDrawerProps) {
                   <div key={`${pair.playerId}-${idx}`} className="history-pair">
                     <span>
                       <strong>{findName(pair.playerId)}</strong>:{' '}
-                      {formatEvaluation(pair.playerEval)}
+                      {pair.settledBy === 'DEALER_FOLD' || pair.playerEval === null
+                        ? '🏳️ Cái bỏ kèo (bài kín)'
+                        : formatEvaluation(pair.playerEval)}
                     </span>
                     <span className={`badge ${outcome.badgeClass}`}>
                       {outcome.symbol} {outcome.label}

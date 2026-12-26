@@ -116,4 +116,40 @@ describe('sanitizeStateForPlayer', () => {
 
     expect(spectatorView.players.every((p) => p.hand.every((card) => card === null))).toBe(true);
   });
+
+  it('never leaks a folded raising player cards to dealer or other players', () => {
+    const lobby = createInitialGameState(
+      [
+        { id: 'p0', name: 'Cái', characterId: 'meo-muop' },
+        { id: 'p1', name: 'Con1', characterId: 'cun-vang' },
+        { id: 'p2', name: 'Con2', characterId: 'vit-bau' }
+      ],
+      () => 0.99
+    );
+    const deck = deckWithPrefix([
+      c('9', 'spades'),
+      c('7', 'hearts'),
+      c('10', 'clubs'),
+      c('7', 'spades'),
+      c('9', 'diamonds'),
+      c('8', 'clubs')
+    ]);
+    let state = startMatch(lobby, () => 0.99, { initialDealerSeatIndex: 0, deck });
+    state = applyAction(state, 'p1', { type: 'RAISE_STAKES' });
+    state = applyAction(state, 'p1', { type: 'STAND' });
+    state = applyAction(state, 'p2', { type: 'STAND' });
+    state = applyAction(state, 'p0', { type: 'FOLD_PLAYER', targetPlayerId: 'p1' });
+
+    const dealerView = sanitizeStateForPlayer(state, 'p0');
+    const p2View = sanitizeStateForPlayer(state, 'p2');
+    const p1View = sanitizeStateForPlayer(state, 'p1');
+
+    expect(dealerView.players.find((p) => p.id === 'p1')?.hand).toEqual([null, null]);
+    expect(p2View.players.find((p) => p.id === 'p1')?.hand).toEqual([null, null]);
+    expect(dealerView.pairResults.find((r) => r.playerId === 'p1')?.playerHand).toBeNull();
+    expect(p1View.players.find((p) => p.id === 'p1')?.hand).toEqual([
+      c('7', 'hearts'),
+      c('9', 'diamonds')
+    ]);
+  });
 });

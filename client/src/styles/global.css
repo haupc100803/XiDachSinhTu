@@ -562,8 +562,8 @@ a:focus-visible {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
-  background: rgba(4, 9, 15, 0.8);
-  backdrop-filter: blur(4px);
+  background: rgba(4, 9, 15, 0.58);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -575,6 +575,7 @@ a:focus-visible {
   max-height: 88dvh;
   overflow-y: auto;
   padding: var(--space-lg);
+  background: rgba(13, 25, 39, 0.94);
 }
 
 .drawer-backdrop {

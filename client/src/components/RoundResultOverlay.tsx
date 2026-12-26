@@ -43,6 +43,17 @@ export function RoundResultOverlay({
   const hasPenalty = game.penaltyQueue.length > 0 && game.phase === 'PENALTY';
   const dealerMustShoot = dealer ? game.penaltyQueue.includes(dealer.id) : false;
 
+  // Group consecutive queue entries for readable display (e.g. "1. Mèo Mướp (×2 phát)")
+  const groupedQueue: Array<{ playerId: string; count: number }> = [];
+  for (const id of game.penaltyQueue) {
+    const last = groupedQueue[groupedQueue.length - 1];
+    if (last && last.playerId === id) {
+      last.count += 1;
+    } else {
+      groupedQueue.push({ playerId: id, count: 1 });
+    }
+  }
+
   return (
     <div
       className="modal-backdrop"
@@ -115,27 +126,40 @@ export function RoundResultOverlay({
                     }
                   />
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 800, fontSize: '15px' }}>
-                      {player.name} {isSelf ? '(Bạn)' : ''}
+                    <div style={{ fontWeight: 800, fontSize: '15px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span>{player.name} {isSelf ? '(Bạn)' : ''}</span>
+                      {pair.stakes > 1 && (
+                        <span className="badge badge-stakes">🔥 ×{pair.stakes}</span>
+                      )}
                     </div>
                     <div style={{ fontSize: '14px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                      {formatEvaluation(pair.playerEval)}
-                      {pair.dealerEval &&
-                        pair.dealerEval.score !== dealer?.evaluation?.score && (
-                          <span> (lúc xét Cái: {formatEvaluation(pair.dealerEval)})</span>
-                        )}
+                      {pair.settledBy === 'DEALER_FOLD' || pair.playerEval === null ? (
+                        <span>🏳️ Cái không theo (bài giữ kín)</span>
+                      ) : (
+                        <>
+                          {formatEvaluation(pair.playerEval)}
+                          {pair.dealerEval &&
+                            pair.dealerEval.score !== dealer?.evaluation?.score && (
+                              <span> (lúc xét Cái: {formatEvaluation(pair.dealerEval)})</span>
+                            )}
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 <div className="showdown-row-right">
-                  <div className="showdown-cards">
-                    {pair.playerHand.map((card, idx) => (
-                      <PlayingCard key={`${pair.playerId}-${idx}`} card={card} compact />
-                    ))}
-                  </div>
+                  {pair.playerHand !== null && pair.playerHand.length > 0 && (
+                    <div className="showdown-cards">
+                      {pair.playerHand.map((card, idx) => (
+                        <PlayingCard key={`${pair.playerId}-${idx}`} card={card} compact />
+                      ))}
+                    </div>
+                  )}
                   <span className={`badge ${outcome.badgeClass}`}>
-                    {outcome.symbol} {outcome.label}
+                    {pair.settledBy === 'DEALER_FOLD'
+                      ? '▲ Thắng (Bỏ kèo)'
+                      : `${outcome.symbol} ${outcome.label}`}
                   </span>
                 </div>
               </div>
@@ -147,16 +171,17 @@ export function RoundResultOverlay({
           <>
             <div className="showdown-penalty-box">
               <div style={{ fontWeight: 800, color: '#fecaca', marginBottom: '4px' }}>
-                🎰 Thứ tự quay cò ({game.penaltyQueue.length} người):
+                🎰 Thứ tự quay cò ({game.penaltyQueue.length} phát):
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {game.penaltyQueue.map((id, idx) => {
-                  const p = findPlayer(id);
-                  const isDealerShooter = id === game.dealerId;
+                {groupedQueue.map((entry, idx) => {
+                  const p = findPlayer(entry.playerId);
+                  const isDealerShooter = entry.playerId === game.dealerId;
                   return (
-                    <span key={`${id}-${idx}`} className="badge badge-lose">
+                    <span key={`${entry.playerId}-${idx}`} className="badge badge-lose">
                       {idx + 1}. {p?.name ?? 'Người chơi'}
                       {isDealerShooter ? ' (Cái)' : ''}
+                      {entry.count > 1 ? ` ×${entry.count} phát` : ''}
                     </span>
                   );
                 })}

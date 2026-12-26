@@ -3,6 +3,7 @@ import {
   canDealerHit,
   canPlayerHit,
   canPlayerStand,
+  MAX_PAIR_STAKES,
   type Card,
   type ChatBroadcast,
   type PairResult,
@@ -28,6 +29,7 @@ interface ActionDockProps {
   readonly onFlipAll: () => void;
   readonly onHit: () => void;
   readonly onStand: () => void;
+  readonly onRaiseStakes: () => void;
   readonly onCheckAll: () => void;
   readonly onPullTrigger: () => void;
   readonly onNextRound: () => void;
@@ -48,6 +50,7 @@ export function ActionDock({
   onFlipAll,
   onHit,
   onStand,
+  onRaiseStakes,
   onCheckAll,
   onPullTrigger,
   onNextRound,
@@ -150,6 +153,9 @@ export function ActionDock({
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <strong style={{ fontSize: '18px' }}>{selfPlayer.name} (Bạn)</strong>
               {isDealer && <span className="badge badge-dealer">★ Nhà cái</span>}
+              {selfPlayer.alive && selfPlayer.stakes > 1 && (
+                <span className="badge badge-stakes">🔥 Kèo ×{selfPlayer.stakes} phát</span>
+              )}
               {isMyTurn && !isMyPenalty && (
                 <span className="badge badge-my-turn">▶ Lượt của bạn</span>
               )}
@@ -247,6 +253,19 @@ export function ActionDock({
                           ? 'Dằn bài'
                           : 'Cần ≥ 16'}
                   </button>
+                  {!isBusted && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-lg"
+                      disabled={busy || selfPlayer.stakes >= MAX_PAIR_STAKES}
+                      onClick={onRaiseStakes}
+                      title="Tố thêm +1 phát cò quay với nhà cái nếu bên thua bị phạt"
+                    >
+                      {selfPlayer.stakes >= MAX_PAIR_STAKES
+                        ? `🔥 Tối đa ×${MAX_PAIR_STAKES}`
+                        : `🔥 Tố +1 (×${selfPlayer.stakes + 1})`}
+                    </button>
+                  )}
                 </>
               )}
             </>

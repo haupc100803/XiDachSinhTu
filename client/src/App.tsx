@@ -27,6 +27,14 @@ import { sound } from './services/sound';
 import { HomeScreen } from './components/HomeScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { PlayerSeat } from './components/PlayerSeat';
+import { Table3DView } from './components/Table3DView';
+import {
+  getNextGraphicsPreset,
+  getQualitySettings,
+  loadSavedGraphicsPreset,
+  saveGraphicsPreset,
+  type GraphicsPreset
+} from './scene3d/renderQuality';
 import { ActionDock } from './components/ActionDock';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { MatchEndOverlay } from './components/MatchEndOverlay';
@@ -53,6 +61,7 @@ interface ShotOverlayState {
 }
 
 const REDUCE_MOTION_KEY = 'xidach_reduce_motion_v1';
+const VIEW_MODE_KEY = 'xidach_view_mode_v1';
 
 function getInitialRoomCodeFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -92,6 +101,16 @@ export function App() {
       return false;
     }
   });
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>(() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_KEY) === '2d' ? '2d' : '3d';
+    } catch {
+      return '3d';
+    }
+  });
+  const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPreset>(() =>
+    loadSavedGraphicsPreset()
+  );
 
   // Manual card peek/flip state (resets every round)
   const [revealedIndices, setRevealedIndices] = useState<Set<number>>(() => new Set());
@@ -124,6 +143,18 @@ export function App() {
       // Ignore
     }
   }, [reduceMotion]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, viewMode);
+    } catch {
+      // Ignore
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    saveGraphicsPreset(graphicsPreset);
+  }, [graphicsPreset]);
 
   // Unlock Web Audio on first user interaction
   useEffect(() => {
@@ -206,6 +237,7 @@ export function App() {
       cardsRevealed: true,
       turnDone: true,
       settled: true,
+      stakes: 1,
       revolver: {
         chambersFired: record.chambersFired,
         chambersTotal: record.chambersTotal,
@@ -288,7 +320,7 @@ export function App() {
         });
       }
       for (const pair of game.pairResults) {
-        if (pair.settledBy !== 'NATURAL') continue;
+        if (pair.settledBy !== 'NATURAL' || !pair.playerEval || !pair.playerHand) continue;
         if (
           pair.playerEval.category === 'XI_BANG' ||
           pair.playerEval.category === 'XI_DACH'
@@ -342,10 +374,20 @@ export function App() {
         case 'ROUND_STARTED':
           return `Ván ${event.roundNumber} bắt đầu! Nhà cái: ${nameOf(event.dealerId)}`;
         case 'PAIR_SETTLED': {
+          if (event.result.settledBy === 'DEALER_FOLD') {
+            return null;
+          }
           const outcome = formatOutcome(event.result.outcome);
           sound.playCardFlip();
           return `🔍 Xét bài ${nameOf(event.result.playerId)}: ${outcome.symbol} ${outcome.label}`;
         }
+        case 'STAKES_RAISED':
+          sound.playRaiseStakes();
+          return event.byPlayerId === event.targetPlayerId
+            ? `🔥 ${nameOf(event.byPlayerId)} TỐ THÊM ĐẠN lên ×${event.stakes} phát!`
+            : `🔥 Nhà cái tố ${nameOf(event.targetPlayerId)} lên ×${event.stakes} phát!`;
+        case 'DEALER_FOLDED':
+          return `🏳️ Nhà cái bỏ kèo ×${event.avoidedStakes} của ${nameOf(event.targetPlayerId)} (không xem bài, thua 1 phát)!`;
         case 'TRIGGER_PULLED':
           triggerShotSequence(event.record);
           return event.record.fired
@@ -556,6 +598,29 @@ export function App() {
     });
   };
 
+  const handleWebGLUnavailable = useCallback(() => {
+    setViewMode('2d');
+    pushToast('Thiết bị không hỗ trợ 3D WebGL — đã chuyển sang chế độ 2D mượt mà.');
+  }, [pushToast]);
+
+  const handlePresetAutoChanged = useCallback(
+    (nextPreset: GraphicsPreset) => {
+      setGraphicsPreset(nextPreset);
+      const info = getQualitySettings(nextPreset);
+      pushToast(`⚡ Tự hạ đồ họa xuống ${info.label} để giữ FPS mượt.`);
+    },
+    [pushToast]
+  );
+
+  const handleCycleGraphicsPreset = useCallback(() => {
+    setGraphicsPreset((prev) => {
+      const next = getNextGraphicsPreset(prev);
+      const info = getQualitySettings(next);
+      pushToast(`Đồ họa 3D: ${info.shortBadge}`);
+      return next;
+    });
+  }, [pushToast]);
+
   const handleLeave = () => {
     const socket = socketRef.current;
     clearSession();
@@ -689,6 +754,13 @@ export function App() {
     allOwnFlipped &&
     canDealerCheck(selfCards) &&
     !busy;
+  const dealerCanFold =
+    isSelfDealer &&
+    game.phase === 'DEALER_TURN' &&
+    game.currentTurnPlayerId === selfPlayer.id &&
+    selfPlayer.hand.length === 2 &&
+    allOwnFlipped &&
+    !busy;
 
   const opponents = groupOpponentsForTable(game.players, selfPlayer.id);
   const isDenseTable = opponents.clockwise.length >= 4;
@@ -700,6 +772,7 @@ export function App() {
     const member = room.members.find((m) => m.id === player.id);
     const pair = game.pairResults.find((r) => r.playerId === player.id);
     const canCheck = dealerCanCheck && player.alive && !player.settled;
+    const canFold = dealerCanFold && player.alive && !player.settled && player.stakes > 1;
     return (
       <PlayerSeat
         key={player.id}
@@ -711,11 +784,22 @@ export function App() {
         pairResult={pair}
         activeEmote={activeEmotes[player.id]}
         canDealerCheckThis={canCheck}
+        canDealerFoldThis={canFold}
         serverOffsetMs={serverOffsetMs}
         dense={isDenseTable}
         onCheckPlayer={(targetPlayerId) =>
           void withBusy((s) =>
             socketApi.sendAction(s, { type: 'CHECK_PLAYER', targetPlayerId })
+          )
+        }
+        onRaisePlayer={(targetPlayerId) =>
+          void withBusy((s) =>
+            socketApi.sendAction(s, { type: 'RAISE_STAKES', targetPlayerId })
+          )
+        }
+        onFoldPlayer={(targetPlayerId) =>
+          void withBusy((s) =>
+            socketApi.sendAction(s, { type: 'FOLD_PLAYER', targetPlayerId })
           )
         }
       />
@@ -753,20 +837,51 @@ export function App() {
       let losses = 0;
       for (const r of game.pairResults) {
         if (r.settledBy === 'DISCONNECT_FORFEIT') continue;
-        if (r.outcome === 'DEALER_WIN') wins += 1;
-        else if (r.outcome === 'PLAYER_WIN') losses += 1;
+        const w = Math.max(1, r.stakes);
+        if (r.outcome === 'DEALER_WIN') wins += w;
+        else if (r.outcome === 'PLAYER_WIN') losses += w;
       }
-      return `Nhà cái thua đa số cặp (Thắng ${wins} • Thua ${losses})`;
+      return `Nhà cái thua kèo đạn (Thắng ${wins} • Thua ${losses})`;
     }
     const pair = game.pairResults.find((r) => r.playerId === target.id);
     if (!pair) return null;
+    if (pair.settledBy === 'DEALER_FOLD' || pair.playerEval === null) {
+      return '🏳️ Cái bỏ kèo';
+    }
     const dealerEvalText = pair.dealerEval ? formatEvaluation(pair.dealerEval) : 'Nhà cái';
     return `Thua Nhà cái: ${formatEvaluation(pair.playerEval)} vs ${dealerEvalText}`;
   };
 
-  const activePenaltyReason = getPenaltyReason(
-    shotOverlay?.targetPlayer ?? penaltyTarget
-  );
+  const getShotProgress = (target: SanitizedPlayerState | null): string | null => {
+    if (!target) return null;
+    const totalForPlayer = game.penaltyQueue.filter((id) => id === target.id).length;
+    if (totalForPlayer <= 1) return null;
+    const alreadyDone = game.roundPenalties.filter((r) => r.playerId === target.id).length;
+    const currentNum = Math.min(totalForPlayer, alreadyDone + (shotOverlay ? 0 : 1));
+    return `Phát ${Math.max(1, currentNum)}/${totalForPlayer}`;
+  };
+
+  const activePenaltyTarget = shotOverlay?.targetPlayer ?? penaltyTarget;
+  const activePenaltyReason = getPenaltyReason(activePenaltyTarget);
+  const activeShotProgress = getShotProgress(activePenaltyTarget);
+
+  const sceneShotState = shotOverlay
+    ? {
+        targetId: shotOverlay.targetPlayer.id,
+        status: shotOverlay.status,
+        fired: shotOverlay.status === 'result' ? shotOverlay.record.fired : null
+      }
+    : penaltyTarget
+      ? {
+          targetId: penaltyTarget.id,
+          status: 'aiming' as const,
+          fired: null
+        }
+      : null;
+
+  const isModalOpen =
+    showRoundResult || historyOpen || (game.phase === 'MATCH_END' && !shotOverlay);
+  const currentQualityInfo = getQualitySettings(graphicsPreset);
 
   return (
     <>
@@ -799,6 +914,26 @@ export function App() {
             <button
               type="button"
               className="btn btn-secondary btn-icon"
+              aria-label={viewMode === '3d' ? 'Chuyển sang giao diện 2D' : 'Chuyển sang giao diện 3D'}
+              title={viewMode === '3d' ? 'Chuyển sang bàn 2D' : 'Chuyển sang bàn 3D (Liar\'s Bar)'}
+              onClick={() => setViewMode((v) => (v === '3d' ? '2d' : '3d'))}
+            >
+              {viewMode === '3d' ? '🎮 3D' : '🃏 2D'}
+            </button>
+            {viewMode === '3d' && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                aria-label={`Đồ họa 3D: ${currentQualityInfo.label}. Nhấn để đổi mức chất lượng.`}
+                title={`Chất lượng 3D: ${currentQualityInfo.label} (nhấn để đổi)`}
+                onClick={handleCycleGraphicsPreset}
+              >
+                {currentQualityInfo.shortBadge}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
               aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
               title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
               onClick={() => setMuted(sound.toggleMute())}
@@ -827,6 +962,42 @@ export function App() {
           </div>
         </header>
 
+        {viewMode === '3d' ? (
+          <Table3DView
+            game={game}
+            members={room.members}
+            selfId={selfPlayer.id}
+            dealerCanCheck={dealerCanCheck}
+            dealerCanFold={dealerCanFold}
+            activeEmotes={activeEmotes}
+            turnDeadlineAt={room.turnDeadlineAt}
+            tableRevealUntil={room.tableRevealUntil}
+            inTableRevealWait={inTableRevealWait}
+            timerTotalMs={timerTotalMs}
+            serverOffsetMs={serverOffsetMs}
+            reduceMotion={reduceMotion}
+            graphicsPreset={graphicsPreset}
+            isModalOpen={isModalOpen}
+            shotState={sceneShotState}
+            onCheckPlayer={(targetPlayerId) =>
+              void withBusy((s) =>
+                socketApi.sendAction(s, { type: 'CHECK_PLAYER', targetPlayerId })
+              )
+            }
+            onRaisePlayer={(targetPlayerId) =>
+              void withBusy((s) =>
+                socketApi.sendAction(s, { type: 'RAISE_STAKES', targetPlayerId })
+              )
+            }
+            onFoldPlayer={(targetPlayerId) =>
+              void withBusy((s) =>
+                socketApi.sendAction(s, { type: 'FOLD_PLAYER', targetPlayerId })
+              )
+            }
+            onPresetAutoChanged={handlePresetAutoChanged}
+            onWebGLUnavailable={handleWebGLUnavailable}
+          />
+        ) : (
         <section
           className={`table-arena ${isDenseTable ? 'is-large-table' : ''}`}
           aria-label="Bàn chơi Xì Dách"
@@ -903,6 +1074,7 @@ export function App() {
             )}
           </div>
         </section>
+        )}
 
         <ActionDock
           game={game}
@@ -917,6 +1089,9 @@ export function App() {
           onFlipAll={handleFlipAll}
           onHit={() => void withBusy((s) => socketApi.sendAction(s, { type: 'HIT' }))}
           onStand={() => void withBusy((s) => socketApi.sendAction(s, { type: 'STAND' }))}
+          onRaiseStakes={() =>
+            void withBusy((s) => socketApi.sendAction(s, { type: 'RAISE_STAKES' }))
+          }
           onCheckAll={() =>
             void withBusy((s) => socketApi.sendAction(s, { type: 'CHECK_ALL' }))
           }
@@ -950,7 +1125,7 @@ export function App() {
         />
       )}
 
-      {/* Cinematic Gun / Russian Roulette stage (holds result briefly before closing) */}
+      {/* Cinematic Gun / Gacha Roulette stage (docked side HUD in 3D mode to keep character visible!) */}
       {shotOverlay ? (
         <RouletteStage
           targetPlayer={shotOverlay.targetPlayer}
@@ -962,6 +1137,8 @@ export function App() {
           serverOffsetMs={serverOffsetMs}
           busy={busy}
           reasonText={activePenaltyReason}
+          shotProgressText={activeShotProgress}
+          mode={viewMode === '3d' ? 'hud-3d' : 'modal'}
           onPullTrigger={() => {}}
         />
       ) : (
@@ -976,6 +1153,8 @@ export function App() {
             serverOffsetMs={serverOffsetMs}
             busy={busy}
             reasonText={activePenaltyReason}
+            shotProgressText={activeShotProgress}
+            mode={viewMode === '3d' ? 'hud-3d' : 'modal'}
             onPullTrigger={() =>
               void withBusy((s) => socketApi.sendAction(s, { type: 'PULL_TRIGGER' }))
             }

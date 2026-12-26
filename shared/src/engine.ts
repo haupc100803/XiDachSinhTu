@@ -1,6 +1,7 @@
 import {
   DEALER_MIN_CHECK,
   MAX_HAND_SIZE,
+  MAX_PAIR_STAKES,
   MAX_PLAYERS,
   MIN_PLAYERS,
   PLAYER_MIN_STAND
@@ -138,6 +139,7 @@ function buildPairResult(
   return {
     playerId: player.id,
     outcome: compareHands(playerHand, dealerHand),
+    stakes: player.stakes,
     playerHand,
     dealerHand,
     playerEval: evaluateHand(playerHand),
@@ -168,31 +170,40 @@ function enterPenaltyOrRoundEnd(state: GameState): GameState {
   }
 
   const orderedNonDealers = getPlayersClockwiseAfter(state.players, dealerSeatIndex);
-  const losingPlayerIds = orderedNonDealers
-    .filter((p) => p.alive)
-    .filter((p) =>
-      state.pairResults.some((r) => r.playerId === p.id && r.outcome === 'DEALER_WIN')
-    )
-    .map((p) => p.id);
+  const queue: string[] = [];
+  for (const p of orderedNonDealers) {
+    if (!p.alive) continue;
+    const pair = state.pairResults.find(
+      (r) => r.playerId === p.id && r.outcome === 'DEALER_WIN'
+    );
+    if (!pair) continue;
+    const pulls = Math.max(1, Math.min(MAX_PAIR_STAKES, pair.stakes));
+    for (let i = 0; i < pulls; i += 1) {
+      queue.push(p.id);
+    }
+  }
 
-  // Tally dealer win/loss across all non-forfeit comparisons in the round.
+  // Weighted dealer win/loss tally using stakes raised on each pair.
   let dealerWins = 0;
   let dealerLosses = 0;
   for (const r of state.pairResults) {
     if (r.settledBy === 'DISCONNECT_FORFEIT') {
       continue;
     }
+    const weight = Math.max(1, r.stakes);
     if (r.outcome === 'DEALER_WIN') {
-      dealerWins += 1;
+      dealerWins += weight;
     } else if (r.outcome === 'PLAYER_WIN') {
-      dealerLosses += 1;
+      dealerLosses += weight;
     }
   }
 
   const dealer = state.players.find((p) => p.id === dealerId);
-  const queue = losingPlayerIds.slice();
   if (dealer && dealer.alive && dealerLosses > dealerWins) {
-    queue.push(dealerId);
+    const dealerPulls = Math.min(MAX_PAIR_STAKES, dealerLosses - dealerWins);
+    for (let i = 0; i < dealerPulls; i += 1) {
+      queue.push(dealerId);
+    }
   }
 
   if (queue.length === 0) {
@@ -330,7 +341,8 @@ function startRoundInternal(
     hand: p.alive ? (dealtHands.get(p.id) ?? []) : [],
     cardsRevealed: false,
     turnDone: !p.alive,
-    settled: !p.alive
+    settled: !p.alive,
+    stakes: 1
   }));
 
   const roundDealer = players.find((p) => p.id === dealer.id)!;
@@ -380,6 +392,7 @@ function startRoundInternal(
       pairResults.push({
         playerId: p.id,
         outcome: 'PLAYER_WIN',
+        stakes: p.stakes,
         playerHand: p.hand.slice(),
         dealerHand: null,
         playerEval: evaluateHand(p.hand),
@@ -437,6 +450,7 @@ export function createInitialGameState(
     cardsRevealed: false,
     turnDone: false,
     settled: false,
+    stakes: 1,
     revolver: createRevolver(rng),
     eliminatedAtRound: null
   }));
@@ -489,6 +503,7 @@ export function startMatch(
     cardsRevealed: false,
     turnDone: false,
     settled: false,
+    stakes: 1,
     revolver: createRevolver(rng),
     eliminatedAtRound: null
   }));
@@ -637,6 +652,24 @@ export function applyAction(
       });
     }
 
+    if (action.type === 'RAISE_STAKES') {
+      if (player.stakes >= MAX_PAIR_STAKES) {
+        throw new GameRuleError(
+          'INVALID_ACTION',
+          `Đã đạt mức tố tối đa ${MAX_PAIR_STAKES} phát.`
+        );
+      }
+      const players = updatePlayer(state.players, playerId, (p) => ({
+        ...p,
+        stakes: p.stakes + 1
+      }));
+      return {
+        ...state,
+        players,
+        turnActionCount: state.turnActionCount + 1
+      };
+    }
+
     throw new GameRuleError('INVALID_ACTION', 'Hành động không hợp lệ trong lượt nhà con.');
   }
 
@@ -723,6 +756,81 @@ export function applyAction(
       return nextState;
     }
 
+    if (action.type === 'FOLD_PLAYER') {
+      if (player.hand.length > 2) {
+        throw new GameRuleError(
+          'INVALID_ACTION',
+          'Nhà cái đã rút bài nên không thể bỏ kèo nữa.'
+        );
+      }
+      if (!action.targetPlayerId || action.targetPlayerId === state.dealerId) {
+        throw new GameRuleError('INVALID_TARGET', 'Nhà cái không thể tự bỏ kèo chính mình.');
+      }
+      const target = getPlayerById(state, action.targetPlayerId);
+      if (!target.alive) {
+        throw new GameRuleError('INVALID_TARGET', 'Không thể bỏ kèo người chơi đã bị loại.');
+      }
+      if (target.settled) {
+        throw new GameRuleError('TARGET_ALREADY_SETTLED', 'Người chơi này đã được xử lý rồi.');
+      }
+      if (target.stakes <= 1) {
+        throw new GameRuleError(
+          'INVALID_ACTION',
+          'Chỉ có thể bỏ kèo với người chơi đã tố thêm đạn.'
+        );
+      }
+
+      // Dealer concedes the pair at base weight (1 shot) and does NOT see the raising player's cards!
+      const result: PairResult = {
+        playerId: target.id,
+        outcome: 'PLAYER_WIN',
+        stakes: 1,
+        playerHand: null,
+        dealerHand: null,
+        playerEval: null,
+        dealerEval: null,
+        settledBy: 'DEALER_FOLD'
+      };
+      let players = updatePlayer(state.players, target.id, (p) => ({
+        ...p,
+        cardsRevealed: false,
+        settled: true,
+        turnDone: true
+      }));
+      const pairResults = [...state.pairResults, result];
+
+      const stillUnsettled = players.some(
+        (p) => p.id !== state.dealerId && p.alive && !p.settled
+      );
+      const nextState: GameState = {
+        ...state,
+        players,
+        pairResults,
+        turnActionCount: state.turnActionCount + 1
+      };
+
+      if (!stillUnsettled) {
+        const revealedAny = pairResults.some(
+          (r) => r.settledBy === 'DEALER_CHECK' || r.settledBy === 'DEALER_AUTO'
+        );
+        players = updatePlayer(players, playerId, (p) => ({
+          ...p,
+          cardsRevealed: revealedAny,
+          turnDone: true,
+          settled: true
+        }));
+        return enterPenaltyOrRoundEnd({
+          ...nextState,
+          players,
+          dealerRevealedCardCount: revealedAny
+            ? Math.max(state.dealerRevealedCardCount, player.hand.length)
+            : state.dealerRevealedCardCount
+        });
+      }
+
+      return nextState;
+    }
+
     if (action.type === 'CHECK_ALL') {
       if (!canDealerCheck(player.hand)) {
         throw new GameRuleError(
@@ -737,6 +845,34 @@ export function applyAction(
         },
         'DEALER_CHECK'
       );
+    }
+
+    if (action.type === 'RAISE_STAKES') {
+      if (!action.targetPlayerId || action.targetPlayerId === state.dealerId) {
+        throw new GameRuleError('INVALID_TARGET', 'Chọn một nhà con hợp lệ để tố thêm đạn.');
+      }
+      const target = getPlayerById(state, action.targetPlayerId);
+      if (!target.alive) {
+        throw new GameRuleError('INVALID_TARGET', 'Không thể tố người chơi đã bị loại.');
+      }
+      if (target.settled) {
+        throw new GameRuleError('TARGET_ALREADY_SETTLED', 'Người chơi này đã được xét bài.');
+      }
+      if (target.stakes >= MAX_PAIR_STAKES) {
+        throw new GameRuleError(
+          'INVALID_ACTION',
+          `Cặp này đã đạt mức tố tối đa ${MAX_PAIR_STAKES} phát.`
+        );
+      }
+      const players = updatePlayer(state.players, target.id, (p) => ({
+        ...p,
+        stakes: p.stakes + 1
+      }));
+      return {
+        ...state,
+        players,
+        turnActionCount: state.turnActionCount + 1
+      };
     }
 
     throw new GameRuleError('INVALID_ACTION', 'Hành động không hợp lệ trong lượt nhà cái.');
@@ -920,6 +1056,7 @@ export function eliminatePlayer(state: GameState, playerId: string): GameState {
             {
               playerId: target.id,
               outcome: 'DRAW' as const,
+              stakes: target.stakes,
               playerHand: target.hand.slice(),
               dealerHand: null,
               playerEval: evaluateHand(target.hand),
@@ -946,6 +1083,7 @@ export function eliminatePlayer(state: GameState, playerId: string): GameState {
         drawResults.push({
           playerId: p.id,
           outcome: 'DRAW',
+          stakes: p.stakes,
           playerHand: p.hand.slice(),
           dealerHand: target.hand.slice(),
           playerEval: evaluateHand(p.hand),
@@ -985,6 +1123,7 @@ export function eliminatePlayer(state: GameState, playerId: string): GameState {
         pairResults.push({
           playerId: p.id,
           outcome: 'DRAW',
+          stakes: p.stakes,
           playerHand: p.hand.slice(),
           dealerHand: target.hand.slice(),
           playerEval: evaluateHand(p.hand),
@@ -1015,6 +1154,7 @@ export function eliminatePlayer(state: GameState, playerId: string): GameState {
             {
               playerId: target.id,
               outcome: 'DRAW' as const,
+              stakes: target.stakes,
               playerHand: target.hand.slice(),
               dealerHand: null,
               playerEval: evaluateHand(target.hand),
