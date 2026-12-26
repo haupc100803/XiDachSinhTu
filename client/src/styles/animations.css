@@ -147,6 +147,29 @@
   }
 }
 
+@keyframes naturalBoomIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.58) rotate(-4deg);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.06) rotate(1.5deg);
+  }
+  26% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.94) translateY(-16px);
+  }
+}
+
 .anim-deal {
   animation: cardDealIn 340ms var(--ease-out) both;
 }
@@ -183,6 +206,10 @@
 
 .anim-float {
   animation: floatSlow 3.4s ease-in-out infinite;
+}
+
+.anim-natural-boom {
+  animation: naturalBoomIn 3500ms var(--ease-out) both;
 }
 
 [data-reduce-motion='true'] *,

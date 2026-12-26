@@ -883,6 +883,97 @@
   font-size: var(--text-sm);
 }
 
+/* Full-table fireworks celebration for Xi Bang / Xi Dach */
+.natural-celebration-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 360;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: radial-gradient(circle at 50% 42%, rgba(251, 191, 36, 0.22), rgba(7, 16, 27, 0.35));
+}
+
+.fireworks-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.natural-plaque {
+  position: relative;
+  z-index: 2;
+  width: min(94vw, 520px);
+  padding: 20px 22px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(150deg, rgba(153, 27, 27, 0.96) 0%, rgba(120, 53, 15, 0.96) 55%, rgba(17, 24, 39, 0.96) 100%);
+  border: 3px solid #fde047;
+  box-shadow:
+    0 0 0 4px rgba(251, 191, 36, 0.35),
+    0 0 48px rgba(245, 158, 11, 0.55),
+    0 24px 60px rgba(0, 0, 0, 0.7);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.natural-kicker {
+  font-size: var(--text-base);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fef08a;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
+}
+
+.natural-title {
+  font-family: var(--font-display);
+  font-size: clamp(32px, 7vw, 48px);
+  font-weight: 800;
+  line-height: 1;
+  color: #fde047;
+  text-shadow:
+    0 4px 0 #7f1d1d,
+    0 8px 24px rgba(251, 191, 36, 0.65);
+}
+
+.natural-winners-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.natural-winner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.62);
+  border: 2px solid rgba(253, 224, 71, 0.55);
+  text-align: left;
+}
+
+.natural-winner-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.natural-winner-cards {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .roulette-gun-stage {
   width: 100%;
   padding: 12px;

@@ -170,6 +170,41 @@ class SoundEngine {
     });
   }
 
+  playFireworksFanfare(): void {
+    // Celebratory pentatonic fanfare + 3 playful firework pop/crackle bursts
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    fanfare.forEach((freq, idx) => {
+      this.playTone(freq, idx === fanfare.length - 1 ? 0.55 : 0.22, {
+        type: 'triangle',
+        volume: 0.15,
+        delaySec: idx * 0.075
+      });
+    });
+
+    const bursts = [0.05, 0.45, 0.92];
+    bursts.forEach((delay, idx) => {
+      // Soft upward launch + pop + shimmer
+      this.playTone(130 + idx * 15, 0.24, {
+        type: 'sine',
+        endFreq: 48,
+        volume: 0.14,
+        delaySec: delay
+      });
+      this.playNoise(0.28, {
+        filterFreq: 1900 + idx * 400,
+        filterType: 'bandpass',
+        volume: 0.16,
+        delaySec: delay
+      });
+      this.playTone(1480 + idx * 180, 0.16, {
+        type: 'sine',
+        endFreq: 980,
+        volume: 0.06,
+        delaySec: delay + 0.08
+      });
+    });
+  }
+
   playBust(): void {
     this.playTone(240, 0.2, { type: 'sawtooth', endFreq: 150, volume: 0.08, delaySec: 0 });
     this.playTone(170, 0.32, { type: 'sawtooth', endFreq: 95, volume: 0.09, delaySec: 0.15 });

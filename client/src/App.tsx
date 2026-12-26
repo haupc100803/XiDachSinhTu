@@ -34,6 +34,10 @@ import { TurnTimer } from './components/TurnTimer';
 import { TurnBanner } from './components/TurnBanner';
 import { RouletteStage, type ShotStageStatus } from './components/RouletteStage';
 import { RoundResultOverlay } from './components/RoundResultOverlay';
+import {
+  NaturalFireworksOverlay,
+  type NaturalWinnerItem
+} from './components/NaturalFireworksOverlay';
 import { ReconnectBanner } from './components/ReconnectBanner';
 import { formatEvaluation, formatOutcome, formatPhase, groupOpponentsForTable } from './utils/format';
 
@@ -65,6 +69,8 @@ export function App() {
   const prevTurnKeyRef = useRef<string | null>(null);
   const prevCardCountRef = useRef<number>(0);
   const prevRoundRef = useRef<number>(0);
+  const celebratedRoundRef = useRef<number>(0);
+  const naturalTimerRef = useRef<number | null>(null);
   const shotTimersRef = useRef<number[]>([]);
 
   const [connected, setConnected] = useState(false);
@@ -99,6 +105,9 @@ export function App() {
   // Round result showdown review before entering gun stage
   const [dismissedShowdownRound, setDismissedShowdownRound] = useState<number | null>(null);
   const [revealTick, setRevealTick] = useState(() => Date.now());
+
+  // Full-table fireworks celebration for instant-win Xi Bang / Xi Dach
+  const [naturalWinners, setNaturalWinners] = useState<readonly NaturalWinnerItem[]>([]);
 
   useEffect(() => {
     roomRef.current = room;
@@ -141,11 +150,15 @@ export function App() {
     return () => window.clearInterval(id);
   }, [room?.tableRevealUntil, room?.penaltyRevealUntil, room?.game?.phase, serverOffsetMs]);
 
-  // Clear shot overlay timers on unmount
+  // Clear shot & fireworks overlay timers on unmount
   useEffect(() => {
     return () => {
       shotTimersRef.current.forEach((id) => window.clearTimeout(id));
       shotTimersRef.current = [];
+      if (naturalTimerRef.current !== null) {
+        window.clearTimeout(naturalTimerRef.current);
+        naturalTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -231,8 +244,10 @@ export function App() {
     const game = room?.game;
     if (!room || !game) {
       prevRoundRef.current = 0;
+      celebratedRoundRef.current = 0;
       prevTurnKeyRef.current = null;
       prevCardCountRef.current = 0;
+      setNaturalWinners([]);
       return;
     }
 
@@ -241,6 +256,7 @@ export function App() {
 
     if (game.roundNumber !== prevRoundRef.current) {
       prevRoundRef.current = game.roundNumber;
+      celebratedRoundRef.current = 0;
       prevCardCountRef.current = selfCount;
       setRevealedIndices(new Set());
       setDismissedShowdownRound(null);
@@ -252,6 +268,54 @@ export function App() {
       sound.playCardDeal();
     } else {
       prevCardCountRef.current = selfCount;
+    }
+
+    // Celebrate instant-win Xi Bang / Xi Dach with full-table fireworks once per round!
+    if (celebratedRoundRef.current !== game.roundNumber) {
+      const winnerMap = new Map<string, NaturalWinnerItem>();
+      const dealer = game.players.find((p) => p.id === game.dealerId);
+      if (
+        dealer &&
+        dealer.cardsRevealed &&
+        (dealer.evaluation?.category === 'XI_BANG' ||
+          dealer.evaluation?.category === 'XI_DACH')
+      ) {
+        winnerMap.set(dealer.id, {
+          player: dealer,
+          isDealer: true,
+          category: dealer.evaluation.category,
+          cards: dealer.hand.filter((c): c is Card => c !== null)
+        });
+      }
+      for (const pair of game.pairResults) {
+        if (pair.settledBy !== 'NATURAL') continue;
+        if (
+          pair.playerEval.category === 'XI_BANG' ||
+          pair.playerEval.category === 'XI_DACH'
+        ) {
+          const p = game.players.find((pl) => pl.id === pair.playerId);
+          if (p) {
+            winnerMap.set(p.id, {
+              player: p,
+              isDealer: p.id === game.dealerId,
+              category: pair.playerEval.category,
+              cards: pair.playerHand
+            });
+          }
+        }
+      }
+      if (winnerMap.size > 0) {
+        celebratedRoundRef.current = game.roundNumber;
+        setNaturalWinners(Array.from(winnerMap.values()));
+        sound.playFireworksFanfare();
+        if (naturalTimerRef.current !== null) {
+          window.clearTimeout(naturalTimerRef.current);
+        }
+        naturalTimerRef.current = window.setTimeout(() => {
+          setNaturalWinners([]);
+          naturalTimerRef.current = null;
+        }, 3550);
+      }
     }
 
     // Trigger "ĐẾN LƯỢT BẠN!" banner on turn entry
@@ -500,6 +564,7 @@ export function App() {
     setChatMessages([]);
     setHistoryOpen(false);
     setShotOverlay(null);
+    setNaturalWinners([]);
     setDismissedShowdownRound(null);
     setRevealedIndices(new Set());
     setDisconnectDeadlineAt(null);
@@ -713,8 +778,15 @@ export function App() {
         onRetry={attemptReconnect}
       />
 
-      {turnBanner && !shotOverlay && !showRoundResult && !inTableRevealWait && (
+      {turnBanner && !shotOverlay && !showRoundResult && !inTableRevealWait && naturalWinners.length === 0 && (
         <TurnBanner phase={turnBanner.phase} visibleKey={turnBanner.key} />
+      )}
+
+      {naturalWinners.length > 0 && (
+        <NaturalFireworksOverlay
+          winners={naturalWinners}
+          reduceMotion={reduceMotion}
+        />
       )}
 
       <main className="game-layout">
